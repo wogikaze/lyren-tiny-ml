@@ -7,8 +7,8 @@ Measured in December 2026 at revision d183e5b33, on the way
 ## Faults
 
 * **`next_coda` refuses a range of a vector.** `f xs[a..b]` with a `vector` passes the
-  checker and ends with `unsupported expression`. This repository needs
-  [the fix](https://github.com/ubugeeei-prod/lyren/pull/4293).
+  checker and ends with `unsupported expression`. Fixed in
+  [47cb0c472](https://github.com/ubugeeei-prod/lyren/pull/4293), which this repository needs.
 * **Numeric conversions of chapter 15 are missing.** `| x -> f64 x` for an `f32` or a
   `u32`, and `f64.round x`, end with `rejected type`. next_coda can lower them already.
   Workarounds go through `bits.f64`, see `real` and `single` in src/scalar.lyr.

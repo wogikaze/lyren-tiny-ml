@@ -68,10 +68,9 @@ byte-identical to web/models/ at the awa-tts revision linked above.
 ## Build
 
 Use Linux x86-64, WABT and Node 22 or newer.
-In a trusted [Lyren checkout](https://github.com/ubugeeei-prod/lyren) whose
-next_coda takes ranges of vectors (`xs[a..b]`) run these commands. The modules here
-come from [this pull request](https://github.com/ubugeeei-prod/lyren/pull/4293) on
-revision d183e5b33. LYREN.md lists what else the port ran into.
+In a trusted [Lyren checkout](https://github.com/ubugeeei-prod/lyren) at revision
+47cb0c472 or later run these commands. The modules here come from that revision.
+LYREN.md lists what the port ran into.
 
 ```bash
 ./x boot
