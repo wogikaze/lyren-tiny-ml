@@ -1,0 +1,192 @@
+// The reading dictionary of an AG2U file. Its keys are sorted, so a search needs no
+// hash table, and each reading is a range of one pool.
+let env.core.array.(slice, vector)
+let env.core.bool.(false, true)
+let env.core.effect.(diverge, fail, state)
+let env.core.failure.(bounds, oom)
+let env.core.mem.(alloc, mut, provider, ref)
+let env.core.num.(u8, u32)
+let env.tiny.codec.(cdf, decode, fixed, get, kana, octet, rice, scatter)
+let env.tiny.codec
+let env.tiny.memory.(empty, filled, put)
+
+let {pub} dictionary := (
+  chars   : vector u32,
+  first   : vector u32,
+  ids     : vector u32,
+  pool    : vector u32,
+  start   : vector u32,
+  two     : vector u32,
+  many    : vector u32,
+  choices : vector u32,
+  accents : vector u32,
+  falls   : vector u32,
+)
+
+// Where an arithmetic coder stands: its place, both ends of its span and its value.
+let {pub} cursor := (u32, u32, u32, u32)
+
+let {pub} opened : slice u8 -> (u32, u32, u32, u32) / diverge :=
+  | x -> (30, 0, 1073741823, codec.begin x)
+
+let word : slice u8 -> u32 -> u32 :=
+  | raw i -> octet raw i + 256 * octet raw (i + 1)
+
+// Read as many symbols as there is room for. The distribution has n of them.
+let {pub} symbols :
+  provider -> slice u8 -> slice u8 -> u32 -> u32 -> mut (vector u32) ->
+    (u32, u32, u32, u32) ->
+    (u32, u32, u32, u32) / alloc, fail oom, fail bounds, state, diverge :=
+  | r x weights mode n out (pos, lo, hi, v) -> (
+    let c : vector u32 := mut (filled r (u32 0) (n + 1));
+    cdf weights mode c[0..n + 1];
+    let count := vector.len out;
+    decode x (vector.view c) out[0..count] pos lo hi v 0
+  )
+
+let {pub} loaded :
+  provider -> slice u8 -> dictionary / alloc, fail oom, fail bounds, state, diverge :=
+  | r raw -> (
+    let behind := 146 + word raw 30;
+    let packed := raw[146..behind];
+    let coded  := raw[behind..slice.len raw];
+    let chars   : vector u32 := mut (filled r (u32 0) (word raw 4));
+    let two     : vector u32 := mut (filled r (u32 0) (word raw 24));
+    let many    : vector u32 := mut (filled r (u32 0) (word raw 26));
+    let choices : vector u32 := mut (filled r (u32 0) (word raw 26));
+    let accents : vector u32 := mut (filled r (u32 0) (word raw 28));
+    let falls   : vector u32 := mut (filled r (u32 0) (word raw 28));
+    let p1    := rice packed chars[0..word raw 4]  0  (octet raw 34) 0x4e00 0;
+    let p2    := rice packed two[0..word   raw 24] p1 (octet raw 35) 0      0;
+    let p3    := rice packed many[0..word  raw 26] p2 (octet raw 36) 0      0;
+    let p4    := fixed packed choices[0..word raw 26] p3 2 0;
+    let p5    := rice packed accents[0..word raw 28] p4 (octet raw 37) 0 0;
+    let _     := fixed packed falls[0..word raw 28] p5 3 0;
+    let tiers := word raw 6 + word raw 8 + word raw 10 + word raw 12;
+    let prefixes : vector u32 := mut (filled r (u32 0) tiers);
+    let suffixes : vector u32 := mut (filled r (u32 0) (word raw 14));
+    let counts   : vector u32 := mut (filled r (u32 0) (word raw 4));
+    let tags     : vector u32 := mut (filled r (u32 0) (word raw 16));
+    let c1 := symbols r coded raw[38..46] 0 8 prefixes (opened coded);
+    let c2 := symbols r coded raw[46..138]  0 92 suffixes c1;
+    let c3 := symbols r coded raw[138..142] 0 4  counts   c2;
+    let c4 := symbols r coded raw[142..146] 0 4  tags     c3;
+    let ids   : vector u32 := mut (filled r (u32 0) (word raw 16));
+    let pool  : vector u32 := mut (empty r);
+    let start : vector u32 := mut (empty r);
+    tier r raw coded (vector.view tags) ids 0 0 c4;
+    readings raw (vector.view prefixes) (vector.view suffixes) pool start 0 0 0 0;
+    put (vector.len pool) start;
+    let first : vector u32 := mut (empty r);
+    totals (vector.view counts) first 0 0;
+    dictionary (
+      chars   := chars,
+      first   := first,
+      ids     := ids,
+      pool    := pool,
+      start   := start,
+      two     := two,
+      many    := many,
+      choices := choices,
+      accents := accents,
+      falls   := falls,
+    )
+  )
+
+// How many of the readings that the characters name lie in tier t.
+let used : slice u8 -> u32 -> u32 :=
+  | raw t when t < 3 -> word raw (18 + 2 * t)
+  | raw _            -> word raw 16 - word raw 18 - word raw 20 - word raw 22
+
+let tier :
+  provider -> slice u8 -> slice u8 -> slice u32 -> mut (vector u32) -> u32 -> u32 ->
+    (u32, u32, u32, u32) -> () / alloc, fail oom, fail bounds, state, diverge :=
+  | r raw coded tags ids t base at when t < 4 -> (
+    let n := word raw (6 + 2 * t);
+    let found : vector u32 := mut (filled r (u32 0) (used raw t));
+    let next  := symbols r coded raw[0..0] 2 n found at;
+    let count := vector.len ids;
+    let _     := scatter tags (vector.view found) ids[0..count] t base 0 0;
+    tier r raw coded tags ids (t + 1) (base + n) next
+  )
+  | _ _ _ _ _ _ _ _ -> ()
+
+// A reading starts as the one before it in the same tier does. A zero ends its own
+// part, and si is the place of that.
+let readings :
+  slice u8 -> slice u32 -> slice u32 -> mut (vector u32) -> mut (vector u32) -> u32 ->
+    u32 -> u32 -> u32 -> () / alloc, fail oom, fail bounds, state, diverge :=
+  | raw prefixes suffixes pool start t j n si when t < 4 ∧ j < word raw (6 + 2 * t) -> (
+    let from := vector.len pool;
+    let kept := match j with
+      | 0 -> 0
+      | _ -> least (get prefixes n) (from - start[n - 1]);
+    let before := from - (
+      match n with
+        | 0 -> 0
+        | _ -> from - start[n - 1]
+    );
+    put from start;
+    again pool before kept;
+    let next := ending suffixes pool si;
+    readings raw prefixes suffixes pool start t (j + 1) (n + 1) next
+  )
+  | raw prefixes suffixes pool start t _ n si when t < 4 ->
+    readings raw prefixes suffixes pool start (t + 1) 0 n si
+  | _ _ _ _ _ _ _ _ _ -> ()
+
+let least : u32 -> u32 -> u32 :=
+  | a b when a < b -> a
+  | _ b            -> b
+
+let again :
+  mut (vector u32) -> u32 -> u32 -> () / alloc, fail oom, fail bounds, state, diverge :=
+  | _ _ 0 -> ()
+  | pool from n -> (
+    let x := pool[from];
+    put x pool;
+    again pool (from + 1) (n - 1)
+  )
+
+let ending :
+  slice u32 -> mut (vector u32) -> u32 -> u32 / alloc, fail oom, state, diverge :=
+  | suffixes pool si -> match get suffixes si with
+    | 0 -> si + 1
+    | c -> (
+      put (kana c) pool;
+      ending suffixes pool (si + 1)
+    )
+
+// Each character has one reading more than its count says.
+let totals :
+  slice u32 -> mut (vector u32) -> u32 -> u32 -> () / alloc, fail oom, state, diverge :=
+  | counts first i sum when i < slice.len counts -> (
+    let next := sum + counts[i] + 1;
+    put sum first;
+    totals counts first (i + 1) next
+  )
+  | _ first _ sum -> put sum first
+
+// The place of a key, or the length of the keys if it is none of them.
+let {pub} place : ref (vector u32) -> u32 -> u32 / diverge :=
+  | keys key -> (
+    let n := vector.len keys;
+    match search keys key 0 n with
+      | i when i < vector.len keys ∧ (item keys i = key) -> i
+      | _                                                -> n
+  )
+
+let {pub} item : ref (vector u32) -> u32 -> u32 :=
+  | xs i when i < vector.len xs -> xs[i]
+  | _ _ -> 0
+
+let search : ref (vector u32) -> u32 -> u32 -> u32 -> u32 / diverge :=
+  | keys key a b when a < b -> (
+    let mid := (a + b) >> 1;
+    match item keys mid with
+      | x when x < key -> search keys key (mid + 1) b
+      | _              -> search keys key a mid
+  )
+  | _ _ a _ -> a
+
+let env.module := env.tiny.dictionary

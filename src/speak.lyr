@@ -1,0 +1,27 @@
+// The root of voice.wasm: one call from phones to samples at 24 kHz.
+let env.core.array.(slice, vector)
+let env.core.effect.(diverge, fail, state)
+let env.core.failure.(bounds, oom)
+let env.core.mem.(alloc, arena, mut)
+let env.core.num.(f32, u8, u32)
+let env.tiny.acoustic
+let env.tiny.model
+let env.tiny.vocoder
+
+// raw is the file of a voice. The answer counts the samples.
+let {pub} speak :
+  slice u8 -> slice u32 -> slice u32 -> mut (slice f32) ->
+    u32 / alloc, fail oom, fail bounds, fail acoustic.problem, state, diverge :=
+  | raw ids tones pcm -> (
+    let r       := arena 0x10000000;
+    let numbers := model.loaded r raw;
+    let small   := model.is_small raw;
+    let table   := vector.view numbers;
+    let sound   := acoustic.spoken r small table ids tones;
+    let phase   := model.part small table model.phase;
+    let count   := vector.len sound.f0 * 256;
+    vocoder.vocode r (vector.view sound.f0) (
+      vector.view sound.harmonic
+    ) (vector.view sound.noise) phase sound.first sound.last pcm[0..count];
+    count
+  )

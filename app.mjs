@@ -1,6 +1,6 @@
 const $ = (id) => document.getElementById(id);
 const bytes = (n) => n.toLocaleString('en-US') + ' B';
-const repo = 'https://github.com/wogikaze/lyren-tiny-ml/blob/main/';
+const repo = 'https://github.com/wogikaze/lyren-tiny-ml/tree/main/';
 const sizes = await (await fetch('sizes.json')).json();
 function table(id, rows) {
   $(id).innerHTML = rows
@@ -18,36 +18,24 @@ $('js').textContent = bytes(sizes['engines.mjs']);
 table('digits', [
   ['元の Python ＋ 重み', sizes['models/model.py'], 'models/model.py'],
   ['元の gzip', sizes['models/model.py.gz'], 'models/model.py.gz'],
-  ['Lyren ソース', sizes['digit.lyr'], 'digit.lyr'],
+  ['Lyren ソース', sizes['src/digit.lyr'], 'src/digit.lyr'],
   ['Lyren Wasm', sizes['digit.wasm']],
   ['Wasm ＋ Python データ', sizes['digit.wasm'] + sizes['models/model.py']],
 ]);
 function update() {
   const selected = [$('voice').value, $('reading').value].filter(Boolean);
   const model = selected.reduce((sum, k) => sum + sizes['models/' + k], 0);
-  const host =
-    sizes['frontend.mjs'] +
-    sizes['inference.mjs'] +
-    sizes['vocoder.mjs'] +
-    sizes['models.mjs'];
-  const lyr =
-    sizes['voice.wasm'] +
-    sizes['reading.wasm'] +
-    sizes['codec.wasm'] +
-    sizes['prior.wasm'];
+  const lyr = sizes['voice.wasm'] + sizes['reading.wasm'];
+  const source = Object.keys(sizes)
+    .filter((x) => x.startsWith('src/') && x !== 'src/digit.lyr')
+    .reduce((sum, x) => sum + sizes[x], 0);
   table('speech', [
     ['元の C++（ヘッダー込み）', sizes.originalCpp],
     ['元の Wasm（音声＋読み）', sizes.originalWasm],
-    ['Lyren 音声ソース', sizes['voice.lyr'], 'voice.lyr'],
-    ['Lyren 読みソース', sizes['reading.lyr'], 'reading.lyr'],
-    ['Lyren 復号ソース', sizes['codec.lyr'], 'codec.lyr'],
-    ['Lyren 特徴量生成ソース', sizes['prior.lyr'], 'prior.lyr'],
-    ['モデル復号 Wasm', sizes['codec.wasm']],
-    ['特徴量生成 Wasm', sizes['prior.wasm']],
-    ['音声 Wasm', sizes['voice.wasm']],
+    ['Lyren ソース', source, 'src'],
     ['読み Wasm', sizes['reading.wasm']],
+    ['音声 Wasm', sizes['voice.wasm']],
     ['Lyren Wasm 合計', lyr],
-    ['音声合成用 JS', host],
     ...selected.map((name, i) => [
       i ? '読み辞書' : '音声モデル',
       sizes['models/' + name],

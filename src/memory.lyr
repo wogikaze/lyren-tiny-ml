@@ -1,0 +1,42 @@
+// Storage of one call. Its function makes an arena, since an arena never takes a slot
+// back, and hands it on. The bytes of a vector go back to the heap when it ends.
+let env.core.array.(vector)
+let env.core.effect.(diverge, fail, state)
+let env.core.failure.(oom)
+let env.core.mem.(alloc, mut, provider)
+let env.core.num.(u32)
+let env.core.result.(err, ok)
+
+let {pub} put : a -> mut {r} (vector a) -> () / alloc, fail oom, state r :=
+  | x xs -> match vector.push x xs with
+    | ok _  -> ()
+    | err _ -> fail (oom ())
+
+// No vector can ask for its slots at once yet, so this takes one push for each.
+let {pub} repeat :
+  a -> u32 -> mut {r} (vector a) -> () / alloc, fail oom, state r, diverge :=
+  | _ 0 _  -> ()
+  | x n xs -> (
+    put x xs;
+    repeat x (n - 1) xs
+  )
+
+let {pub} empty : provider -> vector a :=
+  | r -> vector.empty_in r ()
+
+let {pub} filled : provider -> a -> u32 -> vector a / alloc, fail oom, diverge :=
+  | r x n -> (
+    let xs := mut (empty r);
+    repeat x n xs;
+    xs
+  )
+
+// next_coda does not take vector.truncate yet.
+let {pub} clear : mut {r} (vector a) -> () / state r, diverge :=
+  | xs when 0 < vector.len xs -> (
+    let _ := vector.pop xs;
+    clear xs
+  )
+  | _                         -> ()
+
+let env.module := env.tiny.memory

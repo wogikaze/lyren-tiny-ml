@@ -1,24 +1,54 @@
 #!/bin/bash
+# usage: ROOT=<lyren checkout> bash build.sh [digit|reading|voice]...
 set -euo pipefail
 tools=$(dirname "$(cat "$ROOT/.work/boot-path")")/workspace-tools
+graph="${GRAPH:-$ROOT/.work/release/coda+graph}"
+std="$ROOT/lyren/std/next"
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
-if (( $# == 0 )); then set -- digit reading voice codec prior; fi
-for name in "$@"; do
-  (printf I; cat "$name.lyr") | "$tools/lsp_parse" > "$tmp/tree"
-  (printf M; cat "$tmp/tree") | "$tools/lsp_check" > "$tmp/marks"
-  (printf C; cat "$tmp/marks" "$tmp/tree") | "$tools/lsp_settle" | tee "$tmp/result"
-  grep -q '^accepted' "$tmp/result"
-  cat "$tmp/marks" "$tmp/tree" | "$tools/next_coda" > "$tmp/module" || { head -c 200 "$tmp/module"; exit 1; }
-  node link.mjs "$tmp/module"
-  passes="given fold share ranges dead line uncalled thread line move uncalled"
-  passes+=" share dead ranges line dead"
-  if [[ $name == digit ]]; then passes="inline inline jumps fold dead"; fi
-  graph="$ROOT/.work/release/coda+graph"
-  (echo "write $passes"; cat "$tmp/module") |
-    "$graph/optimize" > "$tmp/optimized" || { head -c 160 "$tmp/optimized"; exit 1; }
-  "$graph/compile" < "$tmp/optimized" > "$name.wasm"
-  wasm-validate --enable-tail-call "$name.wasm"
-done
 
+fail() {
+  echo "$1: $(head -c 200 "$2")" >&2
+  exit 1
+}
+
+# unit <name> <pages> <pages of the host> <root> <module>...
+# The prover answers the first questions of a unit only, so the order counts.
+unit() {
+  local name=$1 pages=$2 window=$3 root=src/$4.lyr files=() t="$tmp/$1"
+  shift 4
+  for file in "$@"; do files+=("src/$file.lyr"); done
+  node bundle.mjs "$root" "$std/num.lyr" "$std/num/shortest.lyr" "$std/num/f64.lyr" \
+    "${files[@]}" > "$t.unit"
+  echo "$name: $(wc -c < "$t.unit") bytes of source"
+  (printf I; cat "$t.unit") | "$tools/lsp_parse" > "$t.tree" || fail parse "$t.tree"
+  (printf M; cat "$t.tree") | "$tools/lsp_check" > "$t.marks" || fail check "$t.marks"
+  (printf C; cat "$t.marks" "$t.tree") | "$tools/lsp_settle" > "$t.result" ||
+    fail settle "$t.result"
+  # The JSON of next_coda ends at 256 KiB, so take the binary form and convert it.
+  (printf 2; cat "$t.marks" "$t.tree") | "$tools/next_coda" > "$t.wire" ||
+    fail next_coda "$t.wire"
+  "$graph/convert" < "$t.wire" > "$t.json" || fail convert "$t.json"
+  node link.mjs "$t.json" "$pages" "$window"
+  (echo "write given fold share ranges dead line uncalled thread line move uncalled" \
+    "share dead ranges line dead"; cat "$t.json") |
+    "$graph/optimize" > "$t.optimized" || fail optimize "$t.optimized"
+  "$graph/compile" < "$t.optimized" > "$t.wasm" || fail compile "$t.wasm"
+  wasm-validate --enable-tail-call "$t.wasm"
+  cp "$t.wasm" "$name.wasm"
+}
+
+digit() { unit digit 32 1 digit memory; }
+# A text needs both of the next two. In one unit they have about 2,000 nodes more than
+# the 32,760 that the parser takes.
+reading() {
+  unit reading 64 4 read memory scalar codec dictionary reading spelling phones
+}
+voice() {
+  unit voice 2048 96 speak memory scalar codec dictionary reading prior model \
+    kernels vocoder acoustic
+}
+
+(( $# )) || set -- digit reading voice
+for name in "$@"; do "$name"; done
 node sizes.mjs

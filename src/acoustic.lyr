@@ -1,0 +1,611 @@
+// From phones to the pitch and both spectra of every frame.
+let env.core.arith.(div)
+let env.core.array.(slice, vector)
+let env.core.bool.(bool, decide_bool, false, true)
+let env.core.effect.(diverge, fail, state)
+let env.core.failure.(bounds, oom)
+let env.core.mem.(alloc, mut, provider)
+let env.core.num.(f32, f64, u32)
+let env.std.num.f64
+let env.tiny.kernels.(
+  added, at, convolve, dense, dot, item, normalize, plain, rectified
+)
+let env.tiny.memory.(empty, filled, put)
+let env.tiny.model.(part, tensor)
+let env.tiny.model
+let env.tiny.reading
+let env.tiny.scalar.(cos, exp, exp32, floor, limit, log, pi, real, single, whole)
+
+// The prover answers only so many questions in one unit, and the later ones are open.
+// So the functions here have fail bounds in their rows, also where a guard holds.
+
+// The voice as its numbers and which of the two it is.
+let {pub} voice := (
+  small : bool,
+  width : u32,
+)
+
+let {pub} shape : bool -> voice :=
+  | true  -> voice (small := true,  width := 16,)
+  | false -> voice (small := false, width := 22,)
+
+let {pub} problem := (
+  | silent
+  | too_long
+)
+
+let {pub} harmonic_bins : u32 := 257
+
+let {pub} noise_bins : u32 := 129
+
+// Blocks of a stack: how wide the hidden row and a convolution are, and which of the
+// global rows they start with.
+let stack := (
+  hidden : u32,
+  reach  : u32,
+  first  : u32,
+  loops  : u32,
+)
+
+let encoder : bool -> stack :=
+  | true  -> stack (hidden := 28, reach := 7, first := 0, loops := 4,)
+  | false -> stack (hidden := 28, reach := 5, first := 0, loops := 4,)
+
+let decoder : bool -> stack :=
+  | true  -> stack (hidden := 28, reach := 7, first := 4, loops := 8,)
+  | false -> stack (hidden := 48, reach := 7, first := 4, loops := 8,)
+
+let layers : u32 := 12
+
+let globals :
+  slice f32 -> slice f32 -> mut (slice f32) -> u32 -> u32 -> u32 ->
+    () / fail bounds, state, diverge :=
+  | u v out rank width i when i < 2 * layers -> (
+    let row := i * width;
+    dense u[i * rank..i * rank + rank] v out[row..row + width] plain 0;
+    globals u v out rank width (i + 1)
+  )
+  | _ _ _ _ _ _ -> ()
+
+let normalized :
+  slice f32 -> slice f32 -> slice f32 -> mut (slice f32) -> u32 -> u32 ->
+    () / fail bounds, state, diverge :=
+  | h g b out width at when at < slice.len h -> (
+    normalize h[at..at + width] g b out[at..at + width];
+    normalized h g b out width (at + width)
+  )
+  | _ _ _ _ _ _ -> ()
+
+let copy : slice f32 -> mut (slice f32) -> u32 -> () / fail bounds, state, diverge :=
+  | xs out i when i < slice.len xs ∧ i < slice.len out -> (
+    let x := xs[i];
+    out[i] := x;
+    copy xs out (i + 1)
+  )
+  | _ _ _ -> ()
+
+// Send count rows through a stack in place.
+let stacked :
+  provider -> stack -> u32 -> slice f32 -> slice f32 -> slice f32 -> slice f32 ->
+    mut (vector f32) -> () / alloc, fail oom, fail bounds, state, diverge :=
+  | r form width gb taps up down h -> (
+    let n := vector.len h;
+    let rows   : vector f32 := mut (filled r (f32 0.0) n);
+    let mixed  : vector f32 := mut (filled r (f32 0.0) width);
+    let hidden : vector f32 := mut (filled r (f32 0.0) form.hidden);
+    normalized (vector.view h) gb[0..0] gb[0..0] rows[0..n] width 0;
+    copy (vector.view rows) h[0..n] 0;
+    blocks form width gb taps up down h rows mixed hidden 0;
+    normalized (vector.view h) gb[0..0] gb[0..0] rows[0..n] width 0;
+    copy (vector.view rows) h[0..n] 0
+  )
+
+let blocks :
+  stack -> u32 -> slice f32 -> slice f32 -> slice f32 -> slice f32 ->
+    mut (vector f32) -> mut (vector f32) -> mut (vector f32) -> mut (vector f32) ->
+    u32 -> () / fail bounds, state, diverge :=
+  | form width gb taps up down h rows mixed hidden l when l < form.loops -> (
+    let n := vector.len h;
+    let g := (form.first + l) * width;
+    let b := g + layers * width;
+    normalized (vector.view h) gb[g..g + width] gb[b..b + width] rows[0..n] width 0;
+    steps form width (dilation l) taps up down h rows mixed hidden 0;
+    blocks form width gb taps up down h rows mixed hidden (l + 1)
+  )
+  | _ _ _ _ _ _ _ _ _ _ _ -> ()
+
+let dilation : u32 -> u32 :=
+  | l -> match l - div l 3 * 3 with
+    | 0 -> 1
+    | 1 -> 2
+    | _ -> 4
+
+let steps :
+  stack -> u32 -> u32 -> slice f32 -> slice f32 -> slice f32 -> mut (vector f32) ->
+    mut (vector f32) -> mut (vector f32) -> mut (vector f32) -> u32 ->
+    () / fail bounds, state, diverge :=
+  | form width dil taps up down h rows mixed hidden t when t * width < vector.len h -> (
+    let at := t * width;
+    convolve (vector.view rows) taps mixed[0..width] form.reach t dil 0;
+    dense (vector.view mixed) up hidden[0..form.hidden] rectified 0;
+    dense (vector.view hidden) down h[at..at + width] added 0;
+    steps form width dil taps up down h rows mixed hidden (t + 1)
+  )
+  | _ _ _ _ _ _ _ _ _ _ _ -> ()
+
+let is_mark : u32 -> bool :=
+  | 2 -> true
+  | t -> 5 ≤ t ∧ t ≤ 7
+
+let run_end : slice u32 -> u32 -> u32 / diverge :=
+  | ids i when 8 ≤ item ids i -> run_end ids (i + 1)
+  | _ i -> i
+
+let has_question : slice u32 -> u32 -> f32 / diverge :=
+  | ids i when i < slice.len ids -> (
+    match item ids i with
+      | 6 -> 1.0
+      | _ -> has_question ids (i + 1)
+  )
+  | _ _ -> 0.0
+
+// Where phone i stands in its run of sounds, and how many falls came before.
+let place := (
+  start  : u32,
+  end    : u32,
+  falls  : u32,
+  fallen : bool,
+)
+
+let less_one : u32 -> u32 -> u32 :=
+  | n k when k < n -> n - k
+  | _ _            -> 0
+
+let yes : bool -> f32 :=
+  | true  -> 1.0
+  | false -> 0.0
+
+let relative : u32 -> u32 -> f32 :=
+  | i n when n > 1 -> single i / single (n - 1)
+  | _ _            -> 0.0
+
+let half_voiced : u32 -> f32 :=
+  | 21 -> 0.5
+  | 33 -> 0.5
+  | 34 -> 0.5
+  | 20 -> 1.0
+  | 37 -> 1.0
+  | 25 -> 1.0
+  | 32 -> 1.0
+  | 38 -> 1.0
+  | 39 -> 1.0
+  | 22 -> 1.0
+  | 18 -> 1.0
+  | 27 -> 1.0
+  | 42 -> 1.0
+  | 40 -> 1.0
+  | 44 -> 1.0
+  | 49 -> 1.0
+  | t when 13 ≤ t ∧ t ≤ 17 -> 1.0
+  | _                      -> 0.0
+
+// The sixteen features that place phone i in its sentence.
+let prosody :
+  slice u32 -> u32 -> u32 -> place -> f32 -> mut (slice f32) ->
+    () / fail bounds, state, diverge :=
+  | ids tone i p question y -> (
+    let count := slice.len ids;
+    let id    := item ids i;
+    let left  := single (count - 1 - i);
+    clear y 0;
+    y[tone] := 1.0;
+    y[4] := single i / single (count - 1);
+    y[5] := exp32 (left / (-4.0));
+    y[10] := question * (0.2 + 0.8 * exp32 (left / (-5.0)));
+    match (8 ≤ id, p.end - p.start) with
+      | (true, size) -> (
+        let pos := i - p.start;
+        y[6] := relative pos size;
+        y[7] := exp32 (single (size - pos - 1) / (-2.0));
+        y[8] := single (least p.falls 4) / 4.0;
+        y[9] := yes (p.fallen ∧ decide_bool (tone = 1));
+        ()
+      )
+      | _            -> ();
+    let voicing := reading.voicing id;
+    let marked  := is_mark id;
+    y[11] := voicing;
+    y[12] := yes (0.0 < voicing ∧ is_mark (item ids (i + 1)));
+    y[13] := yes (count ≤ i + 3 ∧ ¬marked ∧ decide_bool (¬(id = 1)));
+    y[14] := yes (marked ∨ decide_bool (id = 1));
+    y[15] := half_voiced id;
+    ()
+  )
+
+let least : u32 -> u32 -> u32 :=
+  | a b when a < b -> a
+  | _ b            -> b
+
+let clear : mut (slice f32) -> u32 -> () / fail bounds, state, diverge :=
+  | y i when i < slice.len y -> (
+    y[i] := 0.0;
+    clear y (i + 1)
+  )
+  | _ _ -> ()
+
+let inputs :
+  slice u32 -> slice u32 -> slice f32 -> slice f32 -> u32 -> f32 -> place -> u32 ->
+    mut (vector f32) -> mut (vector f32) -> mut (vector f32) ->
+    () / fail bounds, state, diverge :=
+  | ids tones art weights width question last i pros x h when i < slice.len ids -> (
+    let id   := item ids   i;
+    let tone := item tones i;
+    let p    := match 8 ≤ id ∧ last.end ≤ i with
+      | true  ->
+        place (start := i, end := run_end ids i, falls := last.falls, fallen := false,)
+      | false -> last;
+    let row := i * 16;
+    prosody ids tone i p question pros[row..row + 16];
+    copy art[id * 24..id * 24 + 24] x[0..24] 0;
+    let y := vector.view pros;
+    copy y[row..row + 16] x[24..40] 0;
+    let at := i * width;
+    dense (vector.view x) weights h[at..at + width] plain 0;
+    let fallen := p.fallen ∨ decide_bool (tone = 3);
+    let more   := match fallen ∧ decide_bool (i + 1 = p.end) with
+      | true  -> p.falls + 1
+      | false -> p.falls;
+    let falls := match id with
+      | 5 -> less_one more 2
+      | _ -> more;
+    let next := place (
+      start  := p.start,
+      end    := p.end,
+      falls  := falls,
+      fallen := fallen,
+    );
+    inputs ids tones art weights width question next (i + 1) pros x h
+  )
+  | _ _ _ _ _ _ _ _ _ _ _ -> ()
+
+// The two row products of one output that a phone has.
+let phone_output :
+  bool -> slice f32 -> tensor -> tensor -> slice f32 -> slice f32 -> u32 -> u32 ->
+    f32 -> f32 / fail bounds, diverge :=
+  | small t direct skip v p j stride base -> (
+    let a := part small t direct;
+    let b := part small t skip;
+    dot p b[j..slice.len b] stride 0 (dot v a[j..slice.len a] stride 0 base)
+  )
+
+let always_sounds : u32 -> bool :=
+  | 1 -> true
+  | 2 -> true
+  | 4 -> true
+  | t -> 8 ≤ t
+
+// The nearest whole number of frames, at least one.
+let frames_of : f32 -> u32 :=
+  | d -> (
+    let e := exp (limit 0.0 6.0 (f64.of_f32 d)) - 1.0;
+    match whole (floor (f64.of_f32 (f64.to_f32 e) + 0.5)) with
+      | 0 -> 1
+      | n -> n
+  )
+
+let timed :
+  bool -> u32 -> slice f32 -> slice u32 -> slice f32 -> slice f32 -> u32 -> u32 ->
+    mut (vector u32) -> mut (vector f32) ->
+    u32 / alloc, fail oom, fail bounds, state, diverge :=
+  | small width t ids h pros i sum lengths pitch when i < slice.len ids -> (
+    let id    := ids[i];
+    let at    := i * width;
+    let v     := h[at..at + width];
+    let p     := pros[i * 16..i * 16 + 16];
+    let durb  := part small t model.durb;
+    let known := part small t model.durations;
+    let d     := phone_output small t model.dur_w model.dur_lin v p 0 2 (
+      known[id] + durb[0]
+    );
+    let on := always_sounds id
+      ∨ 0.0 < phone_output small t model.dur_w model.dur_lin v p 1 2 durb[1];
+    let n := match on with
+      | true  -> frames_of d
+      | false -> 0;
+    put n lengths;
+    pitches small t v p 0 pitch;
+    timed small width t ids h pros (i + 1) (sum + n) lengths pitch
+  )
+  | _ _ _ _ _ _ _ sum _ _ -> sum
+
+let pitches :
+  bool -> slice f32 -> slice f32 -> slice f32 -> u32 -> mut (vector f32) ->
+    () / alloc, fail oom, fail bounds, state, diverge :=
+  | small t v p j pitch when j < 3 -> (
+    let a    := part small t model.f0_h;
+    let b    := part small t model.f0_lin;
+    let base := dot p b[j..slice.len b] 3 0 0.0;
+    put (dot v a[j..slice.len a] 3 0 base) pitch;
+    pitches small t v p (j + 1) pitch
+  )
+  | _ _ _ _ _ _ -> ()
+
+let curve : f32 -> f32 -> f32 -> f32 -> f32 -> f32 :=
+  | a b x y z -> b * b * x + 2.0 * a * b * y + a * a * z
+
+// Repeat phone i for each of its frames and tell the frame where it stands.
+let stretched :
+  u32 -> slice f32 -> slice f32 -> slice u32 -> slice f32 -> u32 -> u32 -> u32 ->
+    mut (vector f32) -> mut (vector f32) -> mut (vector u32) -> mut (vector f32) ->
+    () / alloc, fail oom, fail bounds, state, diverge :=
+  | width pos h lengths pitch i j t place_of hd phone macro
+    when i < slice.len lengths -> (
+      let n := lengths[i];
+      match j < n with
+        | false ->
+          stretched width pos h lengths pitch (i + 1) 0 t place_of hd phone macro
+        | true  -> (
+          let a    := (single j + 0.5) / single n;
+          let b    := 1.0 - a;
+          let near := least (least j (n - 1 - j)) 8;
+          place_of[0] := a;
+          place_of[1] := b;
+          place_of[2] := f64.to_f32 (log (1.0 + real n) * 0.25);
+          place_of[3] := single near * 0.125;
+          placed width pos h (vector.view place_of) (i * width) (t * width) 0 hd;
+          let v := curve a b pitch[3 * i] pitch[3 * i + 1] pitch[3 * i + 2];
+          macro[t + 5] := v;
+          put i phone;
+          stretched width pos h lengths pitch i (j + 1) (t + 1) place_of hd phone macro
+        )
+    )
+  | _ _ _ _ _ _ _ _ _ _ _ _ -> ()
+
+let placed :
+  u32 -> slice f32 -> slice f32 -> slice f32 -> u32 -> u32 -> u32 -> mut (vector f32) ->
+    () / fail bounds, state, diverge :=
+  | width pos h place_of from to d hd when d < width -> (
+    let v := dot place_of pos[d..slice.len pos] width 0 h[from + d];
+    hd[to + d] := v;
+    placed width pos h place_of from to (d + 1) hd
+  )
+  | _ _ _ _ _ _ _ _ -> ()
+
+// How fast the smoothing of the pitch falls off on one side.
+let falloff : f32 -> f64 :=
+  | v -> (
+    let e := f64.of_f32 (exp32 v);
+    let x := f64.of_f32 (f64.to_f32 (log (1.0 + e)));
+    f64.of_f32 (f64.to_f32 (limit 0.15 5.0 x))
+  )
+
+let smoothing :
+  slice f32 -> u32 -> f32 -> mut (vector f32) -> f32 / fail bounds, state, diverge :=
+  | tau i sum k when i < 11 -> (
+    let (far, side) := match i > 5 with
+      | true  -> (i - 5, 1)
+      | false -> (5 - i, 0);
+    let v := exp32 (f64.to_f32 ((0.0 - real far) / falloff tau[side]));
+    k[i] := v;
+    smoothing tau (i + 1) (sum + v) k
+  )
+  | _ _ sum _ -> sum
+
+let divided : f32 -> u32 -> mut (vector f32) -> () / fail bounds, state, diverge :=
+  | sum i k when i < vector.len k -> (
+    let v := k[i] / sum;
+    k[i] := v;
+    divided sum (i + 1) k
+  )
+  | _ _ _ -> ()
+
+let tuned :
+  u32 -> slice f32 -> slice f32 -> slice f32 -> slice f32 -> f32 -> u32 -> u32 ->
+    mut (vector f64) -> () / alloc, fail oom, fail bounds, state, diverge :=
+  | width kernel macro hd w bias t count f0 when t < count -> (
+    let at     := t * width;
+    let smooth := dot kernel macro[t..slice.len macro] 1 0 0.0;
+    let x      := smooth + dot hd[at..at + width] w 1 0 0.0 + bias;
+    let hz     := limit 50.0 1100.0 (200.0 * exp (f64.of_f32 x));
+    put (log hz) f0;
+    tuned width kernel macro hd w bias (t + 1) count f0
+  )
+  | _ _ _ _ _ _ _ _ _ -> ()
+
+// Cosines over bins that lie evenly up to 12 kHz, seen on the mel scale.
+let cosines :
+  u32 -> u32 -> u32 -> mut (vector f64) -> () / alloc, fail oom, state, diverge :=
+  | bins width b out when b < bins -> (
+    let hz  := (f64 12000.0) * real b / real (bins - 1);
+    let top := log (1.0 + (f64 12000.0) / 700.0);
+    waves (log (1.0 + hz / 700.0) / top * pi) width 0 out;
+    cosines bins width (b + 1) out
+  )
+  | _ _ _ _ -> ()
+
+let waves :
+  f64 -> u32 -> u32 -> mut (vector f64) -> () / alloc, fail oom, state, diverge :=
+  | angle width k out when k < width -> (
+    put (cos (real k * angle)) out;
+    waves angle width (k + 1) out
+  )
+  | _ _ _ _ -> ()
+
+let gain : bool -> u32 -> f32 :=
+  | true 0 -> 2.5
+  | true k -> 1.2 / (1.0 + 0.28 * single k)
+  | _ 0    -> 3.0
+  | _ k    -> 1.5 / (1.0 + 0.25 * single k)
+
+// A band of the spectrum: its cosines, bins and what the voice says of it.
+let band := (
+  noise : bool,
+  width : u32,
+  bins  : u32,
+  alpha : f32,
+)
+
+// Only the small voice has a spectrum for each phone.
+let prior_of : bool -> bool -> slice f32 -> slice f32 / fail bounds :=
+  | false _ t -> t[0..0]
+  | _ true t  -> part true t model.prior_n
+  | _ _ t     -> part true t model.prior_h
+
+let {pub} spectra :
+  provider -> voice -> slice f32 -> slice u32 -> slice u32 -> slice f32 -> bool ->
+    vector f64 / alloc, fail oom, fail bounds, state, diverge :=
+  | r v t ids phone hd noise -> (
+    let alpha := part v.small t model.alpha;
+    let form  := match (noise, v.small) with
+      | (true, _) ->
+        band (noise := true, width := 12, bins := noise_bins, alpha := alpha[1],)
+      | (_, true) ->
+        band (noise := false, width := 20, bins := harmonic_bins, alpha := alpha[0],)
+      | _ ->
+        band (noise := false, width := 24, bins := harmonic_bins, alpha := alpha[0],);
+    let from : u32 := match (noise, v.small) with
+      | (false, _) -> 0
+      | (_, true)  -> 20
+      | _          -> 24;
+    let mean    := part v.small t model.mcep;
+    let weights := match noise with
+      | true  -> part v.small t model.out_n
+      | false -> part v.small t model.out_v;
+    let prior := prior_of v.small noise t;
+    let basis : vector f64 := mut (empty r);
+    cosines form.bins form.width 0 basis;
+    let coeff : vector f32 := mut (filled r (f32 0.0) form.width);
+    let wide  : vector f64 := mut (filled r (f64 0.0) form.width);
+    let out   : vector f64 := mut (empty r);
+    frames form v.width weights mean[from..from + form.width] prior ids phone hd (
+      vector.view basis
+    ) 0 coeff wide out;
+    out
+  )
+
+let frames :
+  band -> u32 -> slice f32 -> slice f32 -> slice f32 -> slice u32 -> slice u32 ->
+    slice f32 -> slice f64 -> u32 -> mut (vector f32) -> mut (vector f64) ->
+    mut (vector f64) -> () / alloc, fail oom, fail bounds, state, diverge :=
+  | form width weights mean prior ids phone hd basis t coeff wide out
+    when t < slice.len phone -> (
+      let at := t * width;
+      let id := item ids phone[t];
+      dense hd[at..at + width] weights coeff[0..form.width] plain 0;
+      scaled form mean prior (id * form.width) 0 coeff wide;
+      bins basis (vector.view wide) 0 out;
+      frames form width weights mean prior ids phone hd basis (t + 1) coeff wide out
+    )
+  | _ _ _ _ _ _ _ _ _ _ _ _ _ -> ()
+
+let scaled :
+  band -> slice f32 -> slice f32 -> u32 -> u32 -> mut (vector f32) ->
+    mut (vector f64) -> () / fail bounds, state, diverge :=
+  | form mean prior from k coeff wide when k < form.width -> (
+    let x := coeff[k] * gain form.noise k
+      + at mean k
+      + form.alpha * at prior (from + k);
+    wide[k] := f64.of_f32 x;
+    scaled form mean prior from (k + 1) coeff wide
+  )
+  | _ _ _ _ _ _ _ -> ()
+
+let bins :
+  slice f64 -> slice f64 -> u32 -> mut (vector f64) ->
+    () / alloc, fail oom, fail bounds, state, diverge :=
+  | basis x at out when at < slice.len basis ∧ 0 < slice.len x -> (
+    put (sum_of x basis at 0 0.0) out;
+    bins basis x (at + slice.len x) out
+  )
+  | _ _ _ _ -> ()
+
+let sum_of :
+  slice f64 -> slice f64 -> u32 -> u32 -> f64 -> f64 / fail bounds, diverge :=
+  | x b at k s when k < slice.len x ∧ at < slice.len b ->
+    sum_of x b (at + 1) (k + 1) (s + x[k] * b[at])
+  | _ _ _ _ s -> s
+
+// What the vocoder needs: a pitch and two spectra for each frame, and how many frames
+// the first and the last phone have.
+let {pub} sound := (
+  f0       : vector f64,
+  harmonic : vector f64,
+  noise    : vector f64,
+  first    : u32,
+  last     : u32,
+)
+
+let {pub} spoken :
+  provider -> bool -> slice f32 -> slice u32 -> slice u32 ->
+    sound / alloc, fail oom, fail bounds, fail problem, state, diverge :=
+  | r small t ids tones -> (
+    let v     := shape small;
+    let width := v.width;
+    let count := slice.len ids;
+    let rank  := match small with
+      | true  -> 4
+      | false -> 6;
+    let gb : vector f32 := mut (filled r (f32 0.0) (2 * layers * width));
+    let all := vector.len gb;
+    globals (part small t model.gb_u) (part small t model.gb_v) gb[0..all] rank width 0;
+    let pros : vector f32 := mut (filled r (f32 0.0) (16 * count));
+    let x    : vector f32 := mut (filled r (f32 0.0) 40);
+    let h    : vector f32 := mut (filled r (f32 0.0) (count * width));
+    let start := place (start := 0, end := 0, falls := 0, fallen := false,);
+    inputs ids tones (part small t model.art) (
+      part small t model.in_proj
+    ) width (has_question ids 0) start 0 pros x h;
+    let g := vector.view gb;
+    match small with
+      | true  ->
+        stacked r (encoder true) width g (
+          part true t model.taps
+        ) (part true t model.up) (part true t model.down) h
+      | false ->
+        stacked r (encoder false) width g (
+          part false t model.encoder_taps
+        ) (part false t model.encoder_up) (part false t model.encoder_down) h;
+    let lengths : vector u32 := mut (empty r);
+    let pitch   : vector f32 := mut (empty r);
+    let total := timed small width t ids (vector.view h) (
+      vector.view pros
+    ) 0 0 lengths pitch;
+    match total with
+      | 0               -> fail silent
+      | n when n > 5000 -> fail too_long
+      | _               -> ();
+    let hd       : vector f32 := mut (filled r (f32 0.0) (total * width));
+    let place_of : vector f32 := mut (filled r (f32 0.0) 4);
+    let macro    : vector f32 := mut (filled r (f32 0.0) (total + 10));
+    let phone    : vector u32 := mut (empty r);
+    stretched width (
+      part small t model.pos
+    ) (vector.view h) (
+      vector.view lengths
+    ) (vector.view pitch) 0 0 0 place_of hd phone macro;
+    stacked r (decoder small) width g (
+      part small t model.taps
+    ) (part small t model.up) (part small t model.down) hd;
+    let kernel : vector f32 := mut (filled r (f32 0.0) 11);
+    let sum := smoothing (part small t model.f0_tau) 0 0.0 kernel;
+    divided sum 0 kernel;
+    let bias := part small t model.bias;
+    let f0 : vector f64 := mut (empty r);
+    let rows := vector.view hd;
+    tuned width (vector.view kernel) (vector.view macro) rows (
+      part small t model.f0_d
+    ) bias[0] 0 total f0;
+    let harmonic := spectra r v t ids (vector.view phone) rows false;
+    let noise    := spectra r v t ids (vector.view phone) rows true;
+    let first    := lengths[0];
+    let last     := lengths[count - 1];
+    sound (
+      f0       := f0,
+      harmonic := harmonic,
+      noise    := noise,
+      first    := first,
+      last     := last,
+    )
+  )
+
+let env.module := env.tiny.acoustic

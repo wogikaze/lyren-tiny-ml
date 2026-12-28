@@ -1,0 +1,476 @@
+// Numbers and Latin words as katakana. A text is a row of UTF-16 units, as in the
+// host, and all that is written here lies in the first plane.
+let env.core.arith.(div)
+let env.core.array.(array, slice, vector)
+let env.core.bool.(bool, decide_bool, false, true)
+let env.core.effect.(diverge, fail, state)
+let env.core.failure.(oom)
+let env.core.mem.(alloc, mut)
+let env.core.num.(u8, u16, u32)
+let env.core.text.(str)
+let env.tiny.codec.(octet)
+let env.tiny.memory.(put)
+
+let {pub} unit : slice u16 -> u32 -> u32 :=
+  | xs i when i < slice.len xs -> u32 xs[i]
+  | _ _ -> 0
+
+// The character at byte i of a text and how many bytes it has, for one below U+10000.
+let {pub} character : slice u8 -> u32 -> (u32, u32) :=
+  | xs i -> match octet xs i with
+    | a when a < 128 -> (a, 1)
+    | a when a < 224 -> ((a & 31) << 6 | more xs (i + 1), 2)
+    | a              -> ((a & 15) << 12 | more xs (i + 1) << 6 | more xs (i + 2), 3)
+
+let more : slice u8 -> u32 -> u32 :=
+  | xs i -> octet xs i & 63
+
+let {pub} say : str -> mut (vector u32) -> () / alloc, fail oom, state, diverge :=
+  | text out -> said (str.bytes text) 0 out
+
+let said :
+  slice u8 -> u32 -> mut (vector u32) -> () / alloc, fail oom, state, diverge :=
+  | xs i out when i < slice.len xs -> (
+    let (c, n) := character xs i;
+    put c out;
+    said xs (i + n) out
+  )
+  | _ _ _ -> ()
+
+// Word n of a text with a blank between each two.
+let pick : u32 -> str -> mut (vector u32) -> () / alloc, fail oom, state, diverge :=
+  | n text out -> picked n (str.bytes text) 0 out
+
+let picked :
+  u32 -> slice u8 -> u32 -> mut (vector u32) -> () / alloc, fail oom, state, diverge :=
+  | n xs i out when i < slice.len xs -> (
+    match character xs i with
+      | (32, _) when n = 0 -> ()
+      | (32, _)            -> picked (n - 1) xs (i + 1) out
+      | (c, k) when n = 0 -> (
+        put c out;
+        picked n xs (i + k) out
+      )
+      | (_, k) -> picked n xs (i + k) out
+  )
+  | _ _ _ _ -> ()
+
+let is_digit : u32 -> bool :=
+  | c -> 48 ≤ c ∧ c ≤ 57
+
+let is_upper : u32 -> bool :=
+  | c -> 65 ≤ c ∧ c ≤ 90
+
+let is_lower : u32 -> bool :=
+  | c -> 97 ≤ c ∧ c ≤ 122
+
+let is_letter : u32 -> bool :=
+  | c -> is_upper c ∨ is_lower c
+
+let is_kanji : u32 -> bool :=
+  | c -> 0x4e00 ≤ c ∧ c ≤ 0x9fa5
+
+// Write out what a text says in digits and letters. A blank or a hyphen between two
+// letters parts words, and 々 stands for the character before it.
+let {pub} spelled :
+  slice u16 -> u32 -> mut (vector u32) -> () / alloc, fail oom, state, diverge :=
+  | xs i out when i < slice.len xs -> (
+    let c    := unit xs i;
+    let next := match c with
+      | _ when is_digit c  -> number xs i out
+      | _ when is_letter c -> word xs i i out
+      | _ -> (
+        put (other xs i c) out;
+        i + 1
+      );
+    spelled xs next out
+  )
+  | _ _ _ -> ()
+
+let before : slice u16 -> u32 -> u32 :=
+  | _ 0  -> 0
+  | xs i -> unit xs (i - 1)
+
+let other : slice u16 -> u32 -> u32 -> u32 :=
+  | xs i 32 when is_letter (before xs i) ∧ is_letter (unit xs (i + 1)) -> 47
+  | xs i 45 when is_letter (before xs i) ∧ is_letter (unit xs (i + 1)) -> 47
+  | xs i 0x3005 when is_kanji (before xs i) -> before xs i
+  | _ _ c -> c
+
+// Digits with commas between them, and maybe a point and more digits.
+let number :
+  slice u16 -> u32 -> mut (vector u32) -> u32 / alloc, fail oom, state, diverge :=
+  | xs from out -> (
+    let end   := whole_end xs from;
+    let count := digit_count xs from end 0;
+    match unit xs from with
+      | 48                -> each_digit xs from end out
+      | _ when count > 12 -> each_digit xs from end out
+      | _                 -> places xs from end count false out;
+    match unit xs end with
+      | 46 when is_digit (unit xs (end + 1)) -> (
+        let last := digits_end xs (end + 1);
+        say "テン" out;
+        each_digit xs (end + 1) last out;
+        last
+      )
+      | _                                    -> end
+  )
+
+let digits_end : slice u16 -> u32 -> u32 / diverge :=
+  | xs i when is_digit (unit xs i) -> digits_end xs (i + 1)
+  | _ i -> i
+
+let whole_end : slice u16 -> u32 -> u32 / diverge :=
+  | xs i -> (
+    let end := digits_end xs i;
+    match unit xs end with
+      | 44 when is_digit (unit xs (end + 1)) -> whole_end xs (end + 1)
+      | _                                    -> end
+  )
+
+let digit_count : slice u16 -> u32 -> u32 -> u32 -> u32 / diverge :=
+  | xs i end n when i < end -> (
+    match unit xs i with
+      | 44 -> digit_count xs (i + 1) end n
+      | _  -> digit_count xs (i + 1) end (n + 1)
+  )
+  | _ _ _ n -> n
+
+let digit : u32 -> mut (vector u32) -> () / alloc, fail oom, state, diverge :=
+  | d out -> pick d "ゼロ イチ ニ サン ヨン ゴ ロク ナナ ハチ キュー" out
+
+let each_digit :
+  slice u16 -> u32 -> u32 -> mut (vector u32) -> () / alloc, fail oom, state, diverge :=
+  | xs i end out when i < end -> (
+    match unit xs i with
+      | 44 -> ()
+      | c  -> digit (c - 48) out;
+    each_digit xs (i + 1) end out
+  )
+  | _ _ _ _ -> ()
+
+// left digits are still to come. some_there tells whether the four at hand had one.
+let places :
+  slice u16 -> u32 -> u32 -> u32 -> bool -> mut (vector u32) ->
+    () / alloc, fail oom, state, diverge :=
+  | xs i end left some_there out when i < end ∧ left > 0 -> (
+    match unit xs i with
+      | 44 -> places xs (i + 1) end left some_there out
+      | c  -> (
+        let d     := c - 48;
+        let power := (left - 1) & 3;
+        let found := some_there ∨ d > 0;
+        placed d power out;
+        match power with
+          | 0 -> (
+            match found with
+              | true  -> pick ((left - 1) >> 2) " マン オク" out
+              | false -> ();
+            places xs (i + 1) end (left - 1) false out
+          )
+          | _ -> places xs (i + 1) end (left - 1) found out
+      )
+  )
+  | _ _ _ _ _ _ -> ()
+
+let placed : u32 -> u32 -> mut (vector u32) -> () / alloc, fail oom, state, diverge :=
+  | 0 _ _ -> ()
+  | d power out -> (
+    match d with
+      | 1 when power > 0 -> ()
+      | _                -> digit d out;
+    pick power " ジュー ヒャク セン" out
+  )
+
+// Letters from from on. A capital can start a new word.
+let word :
+  slice u16 -> u32 -> u32 -> mut (vector u32) ->
+    u32 / alloc, fail oom, state, diverge :=
+  | xs from i out when is_letter (unit xs i) -> (
+    match from < i ∧ parts xs from i with
+      | true  -> (
+        latin xs from i out;
+        word xs i (i + 1) out
+      )
+      | false -> word xs from (i + 1) out
+  )
+  | xs from i out -> (
+    latin xs from i out;
+    i
+  )
+
+let parts : slice u16 -> u32 -> u32 -> bool :=
+  | xs _ i when is_lower (before xs i) -> is_upper (unit xs i)
+  | xs from i when i ≥ 2 ->
+    is_upper (unit xs (i - 2))
+      ∧ is_upper (before xs i)
+      ∧ is_upper (unit xs i)
+      ∧ is_lower (unit xs (i + 1))
+  | _ _ _ -> false
+
+let latin :
+  slice u16 -> u32 -> u32 -> mut (vector u32) -> () / alloc, fail oom, state, diverge :=
+  | xs from to out -> match is_name xs from to with
+    | true  -> letters xs from to out
+    | false -> syllables xs from from to out
+
+// A single letter, a word without a vowel and up to three capitals go letter by letter.
+let is_name : slice u16 -> u32 -> u32 -> bool / diverge :=
+  | xs from to ->
+    decide_bool (to - from = 1)
+      ∨ no_vowel xs from to
+      ∨ (to - from ≤ 3 ∧ capitals xs from to)
+
+let no_vowel : slice u16 -> u32 -> u32 -> bool / diverge :=
+  | xs i to when i < to -> (
+    match is_open (low xs i to) with
+      | true  -> false
+      | false -> no_vowel xs (i + 1) to
+  )
+  | _ _ _ -> true
+
+let capitals : slice u16 -> u32 -> u32 -> bool / diverge :=
+  | xs i to when i < to -> is_upper (unit xs i) ∧ capitals xs (i + 1) to
+  | _ _ _               -> true
+
+let letter_names :
+  str :=
+  "エー ビー シー ディー イー エフ ジー エイチ アイ ジェー ケー エル エム エヌ オー ピー キュー アール エス ティー ユー ブイ ダブリュー エックス ワイ ゼット"
+
+let letters :
+  slice u16 -> u32 -> u32 -> mut (vector u32) -> () / alloc, fail oom, state, diverge :=
+  | xs i to out when i < to -> (
+    pick (low xs i to - 97) letter_names out;
+    letters xs (i + 1) to out
+  )
+  | _ _ _ _ -> ()
+
+// The small letter at i, or 0 behind the word.
+let low : slice u16 -> u32 -> u32 -> u32 :=
+  | xs i to when i < to -> (unit xs i | 32)
+  | _ _ _               -> 0
+
+// a, i, u, e and o are 0 to 4, and all others 5.
+let vowel : u32 -> u32 :=
+  | 97  -> 0
+  | 105 -> 1
+  | 117 -> 2
+  | 101 -> 3
+  | 111 -> 4
+  | _   -> 5
+
+let is_open : u32 -> bool :=
+  | 121 -> true
+  | c   -> vowel c < 5
+
+let is_closed : u32 -> bool :=
+  | c -> ¬is_open c
+
+let row : u32 -> str :=
+  | 107 -> "カ キ ク ケ コ"
+  | 103 -> "ガ ギ グ ゲ ゴ"
+  | 115 -> "サ シ ス セ ソ"
+  | 122 -> "ザ ジ ズ ゼ ゾ"
+  | 116 -> "タ ティ トゥ テ ト"
+  | 100 -> "ダ ディ ドゥ デ ド"
+  | 110 -> "ナ ニ ヌ ネ ノ"
+  | 104 -> "ハ ヒ フ ヘ ホ"
+  | 98  -> "バ ビ ブ ベ ボ"
+  | 112 -> "パ ピ プ ペ ポ"
+  | 109 -> "マ ミ ム メ モ"
+  | 114 -> "ラ リ ル レ ロ"
+  | 108 -> "ラ リ ル レ ロ"
+  | 99  -> "カ シ ク セ コ"
+  | 121 -> "ヤ イ ユ イェ ヨ"
+  | 119 -> "ワ ウィ ウ ウェ ウォ"
+  | 102 -> "ファ フィ フ フェ フォ"
+  | 118 -> "ヴァ ヴィ ヴ ヴェ ヴォ"
+  | 106 -> "ジャ ジ ジュ ジェ ジョ"
+  | 120 -> "クサ クシ クス クセ クソ"
+  | _   -> ""
+
+let has_row : u32 -> bool :=
+  | 113 -> false
+  | c   -> is_lower c ∧ 4 < vowel c
+
+let syllables :
+  slice u16 -> u32 -> u32 -> u32 -> mut (vector u32) ->
+    () / alloc, fail oom, state, diverge :=
+  | xs from i to out when i < to -> (
+    let a    := low xs i to;
+    let b    := low xs (i + 1) to;
+    let c    := low xs (i + 2) to;
+    let d    := low xs (i + 3) to;
+    let last := match from < i with
+      | true  -> low xs (i - 1) to
+      | false -> 0;
+    let n := ending a b c d out;
+    let m := match n with
+      | 0 -> pair a b (vowel c) (decide_bool (to - i = 3) ∧ decide_bool (c = 101)) out
+      | _ -> n;
+    let k := match m with
+      | 0 -> single a b (vowel b) (vowel c) last out
+      | _ -> m;
+    syllables xs from (i + k) to out
+  )
+  | _ _ _ _ _ -> ()
+
+// Each of these writes one syllable and gives how many letters it took, or 0.
+let ending :
+  u32 -> u32 -> u32 -> u32 -> mut (vector u32) ->
+    u32 / alloc, fail oom, state, diverge :=
+  | 116 105 111 110 out -> (
+    say "ション" out;
+    4
+  )
+  | 115 105 111 110 out -> (
+    say "ション" out;
+    4
+  )
+  | 108 116 115 117 out -> (
+    say "ッ" out;
+    4
+  )
+  | 120 116 115 117 out -> (
+    say "ッ" out;
+    4
+  )
+  | 116 99 104 _ out    -> (
+    say "ッ" out;
+    1
+  )
+  | 103 104 116 _ out   -> (
+    say "ト" out;
+    3
+  )
+  | 108 116 117 _ out   -> (
+    say "ッ" out;
+    3
+  )
+  | 120 116 117 _ out   -> (
+    say "ッ" out;
+    3
+  )
+  | 110 110 _ _ out     -> (
+    say "ン" out;
+    1
+  )
+  | a b c _ out when is_closed a ∧ decide_bool (a = b) -> (
+    match doubles a ∧ (is_open c ∨ decide_bool ((c = 104) ∨ (c = 114))) with
+      | true  -> say "ッ" out
+      | false -> ();
+    1
+  )
+  | _ _ _ _ _ -> 0
+
+let doubles : u32 -> bool :=
+  | 108 -> false
+  | 109 -> false
+  | 114 -> false
+  | 102 -> false
+  | _   -> true
+
+let took : u32 -> u32 :=
+  | 5 -> 2
+  | _ -> 3
+
+// Two consonants. v is the vowel behind them.
+let pair :
+  u32 -> u32 -> u32 -> bool -> mut (vector u32) ->
+    u32 / alloc, fail oom, state, diverge :=
+  | 115 104 v _ out -> (
+    say "シ" out;
+    pick v "ャ  ュ ェ ョ ュ" out;
+    took v
+  )
+  | 99 104 v _ out  -> (
+    say "チ" out;
+    pick v "ャ  ュ ェ ョ" out;
+    took v
+  )
+  | 116 115 v _ out when v < 5 -> (
+    say "ツ" out;
+    pick v "ァ ィ  ェ ォ" out;
+    3
+  )
+  | 116 104 _ true out -> (
+    say "ザ" out;
+    3
+  )
+  | 116 104 v _ out    -> (
+    pick v "サ シ ス セ ソ ス" out;
+    took v
+  )
+  | 112 104 v _ out    -> (
+    pick v "ファ フィ フ フェ フォ フ" out;
+    took v
+  )
+  | 119 104 v _ out when v < 5 -> (
+    pick v "ワ ウィ ウ ウェ ホ" out;
+    3
+  )
+  | 113 117 v _ out -> (
+    say "ク" out;
+    pick v "ワ ウィ  ウェ ウォ" out;
+    took v
+  )
+  | _ 121 1 _ _     -> 0
+  | a 121 v _ out when v < 5 ∧ has_row a -> (
+    palatal a out;
+    pick v "ャ ィ ュ ェ ョ" out;
+    3
+  )
+  | a 121 5 _ out when has_row a -> (
+    pick 1 (row a) out;
+    2
+  )
+  | 99 107 _ _ out  -> (
+    say "ク" out;
+    2
+  )
+  | 110 103 5 _ out -> (
+    say "ング" out;
+    2
+  )
+  | 101 101 _ _ out -> (
+    say "イー" out;
+    2
+  )
+  | 111 111 _ _ out -> (
+    say "ウー" out;
+    2
+  )
+  | _ _ _ _ _ -> 0
+
+let palatal : u32 -> mut (vector u32) -> () / alloc, fail oom, state, diverge :=
+  | 99 out  -> say "チ" out
+  | 116 out -> say "チ" out
+  | 100 out -> say "ヂ" out
+  | 102 out -> say "フ" out
+  | 118 out -> say "ヴ" out
+  | a out   -> pick 1 (row a) out
+
+let single :
+  u32 -> u32 -> u32 -> u32 -> u32 -> mut (vector u32) ->
+    u32 / alloc, fail oom, state, diverge :=
+  | a _ u _ _ out when u < 5 ∧ has_row a -> (
+    pick u (row a) out;
+    2
+  )
+  | 114 b _ _ last out when is_open last ∧ is_closed b -> (
+    say "ー" out;
+    1
+  )
+  | 120 _ _ _ _ out -> (
+    say "クス" out;
+    1
+  )
+  | a _ _ _ _ out   -> (
+    pick (
+      a - 97
+    ) "ア ブ ク ド エ フ グ  イ ジ ク ル ム ン オ プ ク ル ス ト ウ ブ ウ  イ ザ" out;
+    1
+  )
+
+let env.module := env.tiny.spelling

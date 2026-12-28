@@ -1,0 +1,57 @@
+// The root of reading.wasm: one call from a text to its reading and its phones.
+let env.core.array.(slice, vector)
+let env.core.effect.(diverge, fail, state)
+let env.core.failure.(bounds, oom)
+let env.core.mem.(alloc, arena, mut, ref)
+let env.core.num.(u8, u16, u32)
+let env.tiny.dictionary
+let env.tiny.memory.(empty, put)
+let env.tiny.phones
+
+let copy : ref (vector u32) -> mut (slice u32) -> u32 -> u32 / state, diverge :=
+  | xs out i when i < vector.len xs ∧ i < slice.len out -> (
+    let x := xs[i];
+    out[i] := x;
+    copy xs out (i + 1)
+  )
+  | _ _ i -> i
+
+let shown : ref (vector u32) -> mut (slice u16) -> u32 -> u32 / state, diverge :=
+  | xs out i when i < vector.len xs ∧ i < slice.len out -> (
+    let x := u16 (xs[i] & 0xffff);
+    out[i] := x;
+    shown xs out (i + 1)
+  )
+  | _ _ i -> i
+
+let widened :
+  slice u16 -> u32 -> mut (vector u32) -> () / alloc, fail oom, state, diverge :=
+  | xs i out when i < slice.len xs -> (
+    put (u32 xs[i]) out;
+    widened xs (i + 1) out
+  )
+  | _ _ _ -> ()
+
+// raw is a dictionary, or empty for a text in kana. text is plain with its compatible
+// characters replaced. The answer counts the characters of the reading and the phones.
+let {pub} read :
+  slice u8 -> slice u16 -> slice u16 -> mut (slice u16) -> mut (slice u32) ->
+    mut (slice u32) -> (u32, u32) / alloc, fail oom, fail bounds, state, diverge :=
+  | raw text plain kana ids tones -> (
+    let r := arena 0x10000000;
+    let reading : vector u32 := mut (empty r);
+    match slice.len raw with
+      | 0 -> ()
+      | _ -> (
+        let d := dictionary.loaded r raw;
+        phones.read r d text reading
+      );
+    match vector.len reading with
+      | 0 -> widened plain 0 reading
+      | _ -> ();
+    let id   : vector u32 := mut (empty r);
+    let tone : vector u32 := mut (empty r);
+    phones.phones r (vector.view reading) id tone;
+    let _ := copy tone tones 0;
+    (shown reading kana 0, copy id ids 0)
+  )

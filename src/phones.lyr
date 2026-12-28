@@ -1,0 +1,741 @@
+// From a text to its reading, and from that to phones. The lexicon and the phone
+// tables come from awa-tts (Apache 2.0).
+let env.core.array.(array, slice, vector)
+let env.core.bool.(bool, decide_bool, false, true)
+let env.core.effect.(diverge, fail, state)
+let env.core.failure.(bounds, oom)
+let env.core.mem.(alloc, mut, provider, ref)
+let env.core.num.(u8, u16, u32)
+let env.core.text.(str)
+let env.tiny.codec.(get)
+let env.tiny.dictionary.(dictionary, item, place)
+let env.tiny.memory.(clear, empty, put)
+let env.tiny.reading
+let env.tiny.spelling.(character, say, spelled, unit)
+
+// Words whose reading their characters do not tell, each in front of its own.
+let words :
+  str :=
+  "二十歳 ハタチ 二十日 ハツカ 可愛い カワイー 面白い オモシロイ 大丈夫 ダイジョーブ 今日 キョー 明日 アシタ 昨日 キノー 今年 コトシ 日本 ニホン 大人 オトナ 一人 ヒトリ 二人 フタリ 友達 トモダチ 時計 トケー 眼鏡 メガネ 上手 ジョーズ 下手 ヘタ 今朝 ケサ 田舎 イナカ 土産 ミヤゲ 部屋 ヘヤ 笑顔 エガオ 紅葉 モミジ 梅雨 ツユ 相撲 スモー 浴衣 ユカタ 素敵 ステキ 綺麗 キレー 以下 イカ 以上 イジョー 以外 イガイ 以内 イナイ 音声 オンセー 合成 ゴーセー 場合 バアイ 大声 オーゴエ 二日 フツカ 三日 ミッカ 四日 ヨッカ 五日 イツカ 六日 ムイカ 七日 ナノカ 八日 ヨーカ 九日 ココノカ 十日 トーカ "
+
+// A row of characters with the range that each one's reading takes in values.
+let tokens := (
+  codes  : vector u32,
+  kinds  : vector u32,
+  ends   : vector u32,
+  values : vector u32,
+)
+
+// The two kinds of token without a reading. A slash ends a phrase, a stop also pauses.
+let sounds : u32 := 0
+
+let slash : u32 := 1
+
+let stop : u32 := 2
+
+// Where a character stands and what stands on both sides of it.
+let near := (
+  before : u32,
+  code   : u32,
+  after  : u32,
+)
+
+let is_hiragana : u32 -> bool :=
+  | c -> 0x3041 ≤ c ∧ c ≤ 0x3096
+
+let is_katakana : u32 -> bool :=
+  | 0x30fc -> true
+  | c      -> 0x30a1 ≤ c ∧ c ≤ 0x30fa
+
+let break_of : u32 -> u32 :=
+  | 47     -> slash
+  | 44     -> stop
+  | 46     -> stop
+  | 33     -> stop
+  | 63     -> stop
+  | 0x3001 -> stop
+  | 0x3002 -> stop
+  | _      -> sounds
+
+// Write the reading of a text in katakana, with ' behind the accent, / between phrases
+// and _ for a pause. text has its compatible characters replaced already.
+let {pub} read :
+  provider -> ref dictionary -> slice u16 -> mut (vector u32) ->
+    () / alloc, fail oom, fail bounds, state, diverge :=
+  | r d text out -> (
+    let s : vector u32 := mut (empty r);
+    spelled text 0 s;
+    let codes  : vector u32 := mut (empty r);
+    let kinds  : vector u32 := mut (empty r);
+    let ends   : vector u32 := mut (empty r);
+    let values : vector u32 := mut (empty r);
+    let found := vector.view s;
+    split d found 0 codes kinds ends values;
+    let row := tokens (codes := codes, kinds := kinds, ends := ends, values := values,);
+    let part : vector u32 := mut (empty r);
+    phrases d row 0 0 false part out;
+    match last_code found (slice.len found) with
+      | 63 -> put 0xff1f out
+      | 33 -> put 0xff01 out
+      | _  -> ()
+  )
+
+let is_blank : u32 -> bool :=
+  | 32     -> true
+  | 160    -> true
+  | 0x1680 -> true
+  | 0x2028 -> true
+  | 0x2029 -> true
+  | 0x202f -> true
+  | 0x205f -> true
+  | 0x3000 -> true
+  | 0xfeff -> true
+  | c when 0x2000 ≤ c ∧ c ≤ 0x200a -> true
+  | c -> 9 ≤ c ∧ c ≤ 13
+
+// The last character that is no blank, or 0.
+let last_code : slice u32 -> u32 -> u32 / diverge :=
+  | _ 0 -> 0
+  | s n -> match get s (n - 1) with
+    | c when is_blank c -> last_code s (n - 1)
+    | c                 -> c
+
+let split :
+  ref dictionary -> slice u32 -> u32 -> mut (vector u32) -> mut (vector u32) ->
+    mut (vector u32) -> mut (vector u32) ->
+    () / alloc, fail oom, fail bounds, state, diverge :=
+  | d s i codes kinds ends values when i < slice.len s -> (
+    let c      := get s i;
+    let before := match i with
+      | 0 -> 0
+      | _ -> get s (i - 1);
+    let at    := near (before := before, code := c, after := get s (i + 1),);
+    let known := known_word s i values;
+    let kind  := break_of c;
+    let kept  := match true with
+      | _ when 0 < known -> true
+      | _ when 0 < kind  -> true
+      | _                -> sound d at values;
+    match kept with
+      | true  -> (
+        put c    codes;
+        put kind kinds;
+        put (vector.len values) ends
+      )
+      | false -> ();
+    let step := match known with
+      | 0 -> 1
+      | n -> n;
+    split d s (i + step) codes kinds ends values
+  )
+  | _ _ _ _ _ _ _ -> ()
+
+// Write the reading of the word at i and give its length, or 0 without one.
+let known_word :
+  slice u32 -> u32 -> mut (vector u32) -> u32 / alloc, fail oom, state, diverge :=
+  | s i values -> match get s i < 0x4e00 with
+    | true  -> 0
+    | false -> word_from (str.bytes words) 0 s i 0 true values
+
+// same tells whether the word from here on is that of the text so far, n characters.
+let word_from :
+  slice u8 -> u32 -> slice u32 -> u32 -> u32 -> bool -> mut (vector u32) ->
+    u32 / alloc, fail oom, state, diverge :=
+  | xs at s i n same values when at < slice.len xs -> (
+    let (c, k) := character xs at;
+    match (c, same) with
+      | (32, true)  -> (
+        until_blank xs (at + 1) values;
+        n
+      )
+      | (32, false) -> word_from xs (behind_blank xs (at + 1)) s i 0 true values
+      | (_, true) when get s (i + n) = c ->
+        word_from xs (at + k) s i (n + 1) true values
+      | _                                -> word_from xs (at + k) s i n false values
+  )
+  | _ _ _ _ _ _ _ -> 0
+
+let until_blank :
+  slice u8 -> u32 -> mut (vector u32) -> () / alloc, fail oom, state, diverge :=
+  | xs at out -> match character xs at with
+    | (32, _) -> ()
+    | (c, k)  -> (
+      put c out;
+      until_blank xs (at + k) out
+    )
+
+let behind_blank : slice u8 -> u32 -> u32 / diverge :=
+  | xs at -> match character xs at with
+    | (32, _) -> at + 1
+    | (_, k)  -> behind_blank xs (at + k)
+
+// Write what a single character sounds like, or give false for one that has no sound.
+let sound :
+  ref dictionary -> near -> mut (vector u32) ->
+    bool / alloc, fail oom, fail bounds, state, diverge :=
+  | d at values -> match at.code with
+    | c when is_hiragana c -> (
+      put (reading.kana at.before c at.after) values;
+      true
+    )
+    | c when is_katakana c -> (
+      put c values;
+      true
+    )
+    | c -> match place d.chars c with
+      | n when n < vector.len d.chars -> (
+        choice d at (item d.first n) (item d.first (n + 1)) values;
+        true
+      )
+      | _                             -> false
+
+let choice :
+  ref dictionary -> near -> u32 -> u32 -> mut (vector u32) ->
+    () / alloc, fail oom, fail bounds, state, diverge :=
+  | d at from end values -> (
+    let k     := end - from;
+    let usual := reading.choose at.before at.after k k k k;
+    let n     := match k with
+      | 1 -> 0
+      | _ ->
+        reading.choose at.before at.after k (
+          override d k usual (reading.context 3 at.before at.code at.after)
+        ) (override d k usual (reading.context 2 0 at.code at.after)) (
+          override d k usual (reading.context 1 at.before at.code 0)
+        );
+    let id := item d.ids (from + n);
+    copy d.pool (item d.start id) (item d.start (id + 1)) values
+  )
+
+// Which reading a context asks for, or k if it asks for none.
+let override : ref dictionary -> u32 -> u32 -> u32 -> u32 / diverge :=
+  | d 2 usual key -> (
+    match place d.two key with
+      | n when n < vector.len d.two -> 1 - usual
+      | _                           -> 2
+  )
+  | d k _ key     -> match place d.many key with
+    | n when n < vector.len d.many -> item d.choices n
+    | _                            -> k
+
+let copy :
+  ref (vector u32) -> u32 -> u32 -> mut (vector u32) ->
+    () / alloc, fail oom, state, diverge :=
+  | xs from end out when from < end -> (
+    put (item xs from) out;
+    copy xs (from + 1) end out
+  )
+  | _ _ _ _ -> ()
+
+// part is the phrase at hand and mark where its accent falls, from 1 on.
+let phrases :
+  ref dictionary -> ref tokens -> u32 -> u32 -> bool -> mut (vector u32) ->
+    mut (vector u32) -> () / alloc, fail oom, fail bounds, state, diverge :=
+  | d row i mark pause part out when i < vector.len row.codes -> (
+    let from := match i with
+      | 0 -> 0
+      | _ -> item row.ends (i - 1);
+    let end := item row.ends i;
+    match item row.kinds i with
+      | 0 when from < end -> (
+        let before := match i with
+          | 0 -> 0
+          | _ -> item row.codes (i - 1);
+        let act    := accent d before (item row.codes i) (item row.codes (i + 1));
+        let starts := decide_bool (act & 4 = 4) ∧ 0 < vector.len part;
+        match starts with
+          | true  -> flush part mark pause out
+          | false -> ();
+        let kept := match starts with
+          | true  -> 0
+          | false -> mark;
+        let still  := pause ∧ ¬starts;
+        let fallen := match kept with
+          | 0 -> fall row.values from end (act & 3) (vector.len part)
+          | _ -> kept;
+        copy row.values from end part;
+        phrases d row (i + 1) fallen still part out
+      )
+      | 0    -> phrases d row (i + 1) mark pause part out
+      | kind -> (
+        let full := 0 < vector.len part;
+        match full with
+          | true  -> flush part mark pause out
+          | false -> ();
+        let left := match full with
+          | true  -> 0
+          | false -> mark;
+        let waits := decide_bool (kind = 2) ∨ (pause ∧ ¬full);
+        phrases d row (i + 1) left waits part out
+      )
+  )
+  | _ _ _ mark pause part out -> match vector.len part with
+    | 0 -> ()
+    | _ -> flush part mark pause out
+
+let accent : ref dictionary -> u32 -> u32 -> u32 -> u32 / diverge :=
+  | d p c n ->
+    reading.accent p c n (
+      accent_of d (reading.context 6 p c n) (reading.context 5 0 c n) (
+        reading.context 4 p c 0
+      )
+    )
+
+let accent_of : ref dictionary -> u32 -> u32 -> u32 -> u32 / diverge :=
+  | d a b c -> (
+    let n := vector.len d.accents;
+    match (place d.accents a, place d.accents b, place d.accents c) with
+      | (i, _, _) when i < n -> item d.falls i
+      | (_, i, _) when i < n -> item d.falls i
+      | (_, _, i)            -> item d.falls i
+  )
+
+// Where the accent of the phrase falls if it does so in this value, or 0. A small kana
+// belongs to the one before it.
+let fall : ref (vector u32) -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | _ _ _ 0 _ -> 0
+  | xs from end act before when act < end - from -> (
+    match is_small (item xs (from + act)) with
+      | true  -> before + act + 1
+      | false -> before + act
+  )
+  | _ from end _ before -> before + (end - from)
+
+let flush :
+  mut (vector u32) -> u32 -> bool -> mut (vector u32) ->
+    () / alloc, fail oom, fail bounds, state, diverge :=
+  | part mark pause out -> (
+    match (vector.len out, pause) with
+      | (0, _)    -> ()
+      | (_, true) -> put 95 out
+      | _         -> put 47 out;
+    joined (vector.view part) 0 mark out;
+    clear part
+  )
+
+let joined :
+  slice u32 -> u32 -> u32 -> mut (vector u32) -> () / alloc, fail oom, state, diverge :=
+  | xs i mark out when i < slice.len xs -> (
+    put xs[i] out;
+    match decide_bool (i + 1 = mark) with
+      | true  -> put 39 out
+      | false -> ();
+    joined xs (i + 1) mark out
+  )
+  | _ _ _ _ -> ()
+
+let small_place : u32 -> u32 :=
+  | 0x30a1 -> 0
+  | 0x30a3 -> 1
+  | 0x30a5 -> 2
+  | 0x30a7 -> 3
+  | 0x30a9 -> 4
+  | 0x30e3 -> 5
+  | 0x30e5 -> 6
+  | 0x30e7 -> 7
+  | 0x30ee -> 8
+  | _      -> 9
+
+let is_small : u32 -> bool :=
+  | c -> small_place c < 9
+
+// The vowel that a small kana puts behind a consonant.
+let small_vowel : u32 -> u32 :=
+  | 0 -> 8
+  | 1 -> 9
+  | 2 -> 10
+  | 3 -> 11
+  | 4 -> 12
+  | 5 -> 8
+  | 6 -> 10
+  | 7 -> 12
+  | _ -> 8
+
+// The consonant that a kana has in front of the small one at a place, or 0 if the two
+// do not go together.
+let pair : u32 -> u32 -> u32 :=
+  | h 3 when 0 < palatal h                 -> palatal h
+  | h i when 5 ≤ i ∧ i ≤ 7 ∧ 0 < palatal h -> palatal h
+  | h i when i ≤ 4 ∧ ¬(i = 2) ∧ 0 < labial h -> labial h
+  | h i when 5 ≤ i ∧ i ≤ 7 ∧ 0 < soft h      -> soft h
+  | 0x30c6 1 -> 22
+  | 0x30c7 1 -> 23
+  | 0x30b9 1 -> 20
+  | 0x30ba 1 -> 21
+  | 0x30c8 2 -> 22
+  | 0x30c9 2 -> 23
+  | 0x30a6 1 -> 31
+  | 0x30a6 3 -> 31
+  | 0x30a6 4 -> 31
+  | 0x30a4 3 -> 29
+  | 0x30af i when i ≤ 4 ∨ (i = 8) -> 51
+  | 0x30b0 i when i ≤ 4 ∨ (i = 8) -> 52
+  | _ _ -> 0
+
+let palatal : u32 -> u32 :=
+  | 0x30ad -> 40
+  | 0x30ae -> 41
+  | 0x30b7 -> 37
+  | 0x30b8 -> 33
+  | 0x30c1 -> 38
+  | 0x30c2 -> 33
+  | 0x30cb -> 46
+  | 0x30d2 -> 42
+  | 0x30d3 -> 43
+  | 0x30d4 -> 44
+  | 0x30df -> 45
+  | 0x30ea -> 47
+  | _      -> 0
+
+let labial : u32 -> u32 :=
+  | 0x30d5 -> 32
+  | 0x30f4 -> 34
+  | 0x30c4 -> 39
+  | _      -> 0
+
+let soft : u32 -> u32 :=
+  | 0x30d5 -> 48
+  | 0x30c6 -> 49
+  | 0x30c7 -> 50
+  | _      -> 0
+
+// The one or two phones of each kana from U+30A1 on, as characters from 0 on. An array
+// literal would take two tokens for each number.
+let first_phones :
+  str :=
+  "8899::;;<<BCBCBCBCBCDEUQDEDEDEFGVQTWEFGFGHHHHHIJKIJKPJKIJKIJKLLLLLMMMMMMNNNNNOO9;<SRBBRRRR"
+
+let second_phones :
+  str :=
+  "00000000008899::;;<<8899::;;<<88990::;;<<89:;<888999:::;;;<<<89:;<88::<<89:;<880000:8;89;<"
+
+let phone_in : slice u8 -> u32 -> u32 :=
+  | xs i when i < slice.len xs -> u32 xs[i] - 48
+  | _ _ -> 0
+
+let phone_at : u32 -> (u32, u32) :=
+  | c when 0x30a1 ≤ c -> (
+    let i := c - 0x30a1;
+    (phone_in (str.bytes first_phones) i, phone_in (str.bytes second_phones) i)
+  )
+  | _                 -> (0, 0)
+
+let is_vowel : u32 -> bool :=
+  | t -> 8 ≤ t ∧ t ≤ 12
+
+// Morae as a first and a second phone, which is 0 where there is one alone. drawn is
+// the vowel that a long mark goes on with.
+let morae :
+  slice u32 -> u32 -> u32 -> mut (vector u32) -> mut (vector u32) ->
+    () / alloc, fail oom, state, diverge :=
+  | s i drawn heads tails when i < slice.len s -> (
+    let c     := s[i];
+    let small := small_place (get s (i + 1));
+    match pair c small with
+      | 0    -> (
+        let (head, tail) := match c with
+          | 0x30fc -> (long heads drawn, 0)
+          | _      -> phone_at c;
+        match head with
+          | 0 -> morae s (i + 1) drawn heads tails
+          | _ -> (
+            put head heads;
+            put tail tails;
+            morae s (i + 1) (drawn_by head tail drawn) heads tails
+          )
+      )
+      | head -> (
+        put head heads;
+        put (small_vowel small) tails;
+        morae s (i + 2) (small_vowel small) heads tails
+      )
+  )
+  | _ _ _ _ _ -> ()
+
+let long : ref (vector u32) -> u32 -> u32 :=
+  | heads drawn -> match item heads (vector.len heads - 1) with
+    | 35 -> 35
+    | _  -> drawn
+
+let drawn_by : u32 -> u32 -> u32 -> u32 :=
+  | _ tail _ when is_vowel tail -> tail
+  | head 0 _ when is_vowel head -> head
+  | _ _ drawn -> drawn
+
+// Katakana as the phone tables know them, or 0 for a character that says nothing.
+let kana_of : u32 -> u32 :=
+  | c when is_hiragana c -> c + 96
+  | c when is_katakana c -> c
+  | 39     -> 39
+  | 47     -> 47
+  | 32     -> 32
+  | 0x3000 -> 0x3000
+  | 95     -> 95
+  | 0x3001 -> 0x3001
+  | 44     -> 44
+  | 0x3002 -> 0x3002
+  | 46     -> 46
+  | 63     -> 63
+  | 0xff1f -> 0xff1f
+  | 33     -> 33
+  | 0xff01 -> 0xff01
+  | _      -> 0
+
+let in_word : u32 -> bool :=
+  | 39 -> true
+  | c  -> is_katakana c
+
+// What a character asks of the gap behind a word: 5 for a pause, 3 for a new phrase.
+let gap : u32 -> u32 :=
+  | 47     -> 3
+  | 32     -> 3
+  | 0x3000 -> 3
+  | _      -> 5
+
+let filter :
+  slice u32 -> u32 -> u32 -> mut (vector u32) -> () / alloc, fail oom, state, diverge :=
+  | text i end out when i < end -> (
+    match kana_of (get text i) with
+      | 0 -> ()
+      | c -> put c out;
+    filter text (i + 1) end out
+  )
+  | _ _ _ _ -> ()
+
+let first_place : slice u32 -> u32 -> u32 / diverge :=
+  | s i when i < slice.len s ∧ is_blank (get s i) -> first_place s (i + 1)
+  | _ i -> i
+
+let last_place : slice u32 -> u32 -> u32 / diverge :=
+  | _ 0 -> 0
+  | s n when is_blank (get s (n - 1)) -> last_place s (n - 1)
+  | _ n -> n
+
+// Write phones and their tones for a reading. Without any word there is none.
+let {pub} phones :
+  provider -> slice u32 -> mut (vector u32) -> mut (vector u32) ->
+    () / alloc, fail oom, fail bounds, state, diverge :=
+  | r text ids tones -> (
+    let s : vector u32 := mut (empty r);
+    filter text (first_place text 0) (last_place text (slice.len text)) s;
+    let heads : vector u32 := mut (empty r);
+    let tails : vector u32 := mut (empty r);
+    let pitch : vector u32 := mut (empty r);
+    let gaps  : vector u32 := mut (empty r);
+    let row := vector.view s;
+    words_from r row 0 heads tails pitch gaps;
+    match vector.len heads with
+      | 0 -> ()
+      | n -> (
+        gaps[n - 1] := 0;
+        let unvoiced : vector u32 := mut (empty r);
+        whispers heads tails pitch gaps 0 0 unvoiced;
+        put 1 ids;
+        put 0 tones;
+        written heads tails pitch gaps unvoiced 0 ids tones;
+        match closing (get row (slice.len row - 1)) with
+          | 0 -> ()
+          | t -> (
+            put t ids;
+            put 0 tones
+          );
+        put 2 ids;
+        put 0 tones
+      )
+  )
+
+let closing : u32 -> u32 :=
+  | 63     -> 6
+  | 0xff1f -> 6
+  | 33     -> 7
+  | 0xff01 -> 7
+  | 0x3002 -> 5
+  | 46     -> 5
+  | 32     -> 5
+  | _      -> 0
+
+let words_from :
+  provider -> slice u32 -> u32 -> mut (vector u32) -> mut (vector u32) ->
+    mut (vector u32) -> mut (vector u32) ->
+    () / alloc, fail oom, fail bounds, state, diverge :=
+  | r s i heads tails pitch gaps when i < slice.len s ∧ in_word (get s i) -> (
+    let end    := word_end s i;
+    let next   := gap_end s end;
+    let accent := accent_place s i end;
+    let plain : vector u32 := mut (empty r);
+    let front : vector u32 := mut (empty r);
+    without_marks s i end    plain;
+    without_marks s i accent front;
+    let from := vector.len heads;
+    let h : vector u32 := mut (empty r);
+    let t : vector u32 := mut (empty r);
+    morae (vector.view front) 0 0 h t;
+    let fall := vector.len h;
+    clear h;
+    clear t;
+    morae (vector.view plain) 0 0 h t;
+    let count := vector.len h;
+    let falls := match fall < count with
+      | true  -> fall
+      | false -> 0;
+    let marked := match get s (end - 1) with
+      | 39 -> 1
+      | _  -> 0;
+    let behind := match end < next with
+      | true  -> widest s end next 3
+      | false -> 0;
+    moved h t count falls marked behind 0 heads tails pitch gaps;
+    words_from r s next heads tails pitch gaps
+  )
+  | r s i heads tails pitch gaps when i < slice.len s ->
+    words_from r s (i + 1) heads tails pitch gaps
+  | _ _ _ _ _ _ _ -> ()
+
+let word_end : slice u32 -> u32 -> u32 / diverge :=
+  | s i when i < slice.len s ∧ in_word (get s i) -> word_end s (i + 1)
+  | _ i -> i
+
+let gap_end : slice u32 -> u32 -> u32 / diverge :=
+  | s i when i < slice.len s -> (
+    match in_word s[i] with
+      | true  -> i
+      | false -> gap_end s (i + 1)
+  )
+  | _ i -> i
+
+let widest : slice u32 -> u32 -> u32 -> u32 -> u32 / diverge :=
+  | s i end so_far when i < end -> (
+    match gap (get s i) with
+      | 5 -> 5
+      | _ -> widest s (i + 1) end so_far
+  )
+  | _ _ _ so_far -> so_far
+
+let accent_place : slice u32 -> u32 -> u32 -> u32 / diverge :=
+  | s i end when i < end -> (
+    match get s i with
+      | 39 -> i
+      | _  -> accent_place s (i + 1) end
+  )
+  | _ i _ -> i
+
+let without_marks :
+  slice u32 -> u32 -> u32 -> mut (vector u32) -> () / alloc, fail oom, state, diverge :=
+  | s i end out when i < end -> (
+    match get s i with
+      | 39 -> ()
+      | c  -> put c out;
+    without_marks s (i + 1) end out
+  )
+  | _ _ _ _ -> ()
+
+let moved :
+  ref (vector u32) -> ref (vector u32) -> u32 -> u32 -> u32 -> u32 -> u32 ->
+    mut (vector u32) -> mut (vector u32) -> mut (vector u32) -> mut (vector u32) ->
+    () / alloc, fail oom, state, diverge :=
+  | h t count falls marked behind i heads tails pitch gaps when i < count -> (
+    put (item h i) heads;
+    put (item t i) tails;
+    put (reading.tone i count falls marked) pitch;
+    match decide_bool (i + 1 = count) with
+      | true  -> put behind gaps
+      | false -> put 0 gaps;
+    moved h t count falls marked behind (i + 1) heads tails pitch gaps
+  )
+  | _ _ _ _ _ _ _ _ _ _ _ -> ()
+
+let voiceless : u32 -> bool :=
+  | 18 -> true
+  | 20 -> true
+  | 22 -> true
+  | 25 -> true
+  | 27 -> true
+  | 32 -> true
+  | 37 -> true
+  | 38 -> true
+  | 39 -> true
+  | 40 -> true
+  | 42 -> true
+  | 44 -> true
+  | 48 -> true
+  | 49 -> true
+  | 51 -> true
+  | _  -> false
+
+let hisses : u32 -> bool :=
+  | 20 -> true
+  | 37 -> true
+  | 25 -> true
+  | 32 -> true
+  | 42 -> true
+  | 48 -> true
+  | _  -> false
+
+// Whether the vowel of mora i can lose its voice.
+let may_whisper :
+  ref (vector u32) -> ref (vector u32) -> ref (vector u32) -> ref (vector u32) -> u32 ->
+    bool :=
+  | heads tails pitch gaps i -> (
+    let head    := item heads i;
+    let tail    := item tails i;
+    let close   := 9 ≤ tail ∧ tail ≤ 10 ∧ voiceless head;
+    let goes_on := i + 1 < vector.len heads ∧ decide_bool (¬(item gaps i = 5));
+    match (close, goes_on) with
+      | (false, _) -> false
+      | (_, true)  -> decide_bool (¬(item pitch i = 3)) ∧ voiceless (item heads (i + 1))
+      | _          -> decide_bool (head = 20) ∧ decide_bool (tail = 10)
+  )
+
+// free is the first mora that may lose its voice, which is none beside another one.
+let whispers :
+  ref (vector u32) -> ref (vector u32) -> ref (vector u32) -> ref (vector u32) -> u32 ->
+    u32 -> mut (vector u32) -> () / alloc, fail oom, state, diverge :=
+  | heads tails pitch gaps i free out when i < vector.len heads -> (
+    let chosen := free ≤ i ∧ may_whisper heads tails pitch gaps i;
+    let later  := chosen
+      ∧ i + 1 < vector.len heads
+      ∧ decide_bool (¬(item gaps i = 5))
+      ∧ hisses (item heads (i + 1))
+      ∧ may_whisper heads tails pitch gaps (i + 1);
+    match (chosen, later) with
+      | (_, true) -> (
+        put 0 out;
+        put 1 out;
+        whispers heads tails pitch gaps (i + 2) (i + 3) out
+      )
+      | (true, _) -> (
+        put 1 out;
+        whispers heads tails pitch gaps (i + 1) (i + 2) out
+      )
+      | _ -> (
+        put 0 out;
+        whispers heads tails pitch gaps (i + 1) free out
+      )
+  )
+  | _ _ _ _ _ _ _ -> ()
+
+let written :
+  ref (vector u32) -> ref (vector u32) -> ref (vector u32) -> ref (vector u32) ->
+    ref (vector u32) -> u32 -> mut (vector u32) -> mut (vector u32) ->
+    () / alloc, fail oom, state, diverge :=
+  | heads tails pitch gaps unvoiced i ids tones when i < vector.len heads -> (
+    let tone := item pitch i;
+    put heads[i] ids;
+    put tone tones;
+    match item tails i with
+      | 0 -> ()
+      | t -> (
+        put (t + 5 * item unvoiced i) ids;
+        put tone tones
+      );
+    match item gaps i with
+      | 0 -> ()
+      | g -> (
+        put g ids;
+        put 0 tones
+      );
+    written heads tails pitch gaps unvoiced (i + 1) ids tones
+  )
+  | _ _ _ _ _ _ _ _ -> ()
+
+let env.module := env.tiny.phones

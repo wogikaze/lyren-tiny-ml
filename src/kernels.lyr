@@ -1,0 +1,85 @@
+// The layers of the acoustic network, one row of a tensor at a time.
+let env.core.arith.(div)
+let env.core.array.(slice)
+let env.core.effect.(diverge, state)
+let env.core.mem.(mut)
+let env.core.num.(f32, u32)
+let env.tiny.scalar.(single, sqrt32)
+
+let {pub} at : slice f32 -> u32 -> f32 :=
+  | xs i when i < slice.len xs -> xs[i]
+  | _ _ -> 0.0
+
+let {pub} item : slice u32 -> u32 -> u32 :=
+  | xs i when i < slice.len xs -> xs[i]
+  | _ _ -> 0
+
+// One output of a strided matrix product, including RMS sums.
+let {pub} dot : slice f32 -> slice f32 -> u32 -> u32 -> f32 -> f32 / diverge :=
+  | x w stride i s when i < slice.len x ->
+    dot x w stride (i + 1) (s + at x i * at w (i * stride))
+  | _ _ _ _ s -> s
+
+let {pub} layer := (
+  | plain
+  | rectified
+  | added
+)
+
+let {pub} dense :
+  slice f32 -> slice f32 -> mut (slice f32) -> layer -> u32 -> () / state, diverge :=
+  | x w y mode i when i < slice.len y ∧ i < slice.len w -> (
+    let v      := dot x w[i..slice.len w] (slice.len y) 0 0.0;
+    let result := match mode with
+      | rectified -> positive v
+      | added     -> y[i] + v
+      | plain     -> v;
+    y[i] := result;
+    dense x w y mode (i + 1)
+  )
+  | _ _ _ _ _ -> ()
+
+let positive : f32 -> f32 :=
+  | x when x > 0.0 -> x
+  | _              -> 0.0
+
+let {pub} normalize :
+  slice f32 -> slice f32 -> slice f32 -> mut (slice f32) -> () / state, diverge :=
+  | x g b y -> (
+    let s   := dot x x 1 0 0.0;
+    let inv := 1.0 / sqrt32 (s / single (slice.len x) + 0.00000012);
+    scale_row x g b y inv 0
+  )
+
+let scale_row :
+  slice f32 -> slice f32 -> slice f32 -> mut (slice f32) -> f32 -> u32 ->
+    () / state, diverge :=
+  | x g b y inv d when d < slice.len y -> (
+    let v := at x d * inv * (1.0 + at g d) + at b d;
+    y[d] := v;
+    scale_row x g b y inv (d + 1)
+  )
+  | _ _ _ _ _ _ -> ()
+
+let {pub} convolve :
+  slice f32 -> slice f32 -> mut (slice f32) -> u32 -> u32 -> u32 -> u32 ->
+    () / state, diverge :=
+  | x w y k t dil d when d < slice.len y ∧ d < slice.len x -> (
+    let a := x[d..slice.len x];
+    let v := taps a w (slice.len y) k t dil d 0 0.0;
+    y[d] := v;
+    convolve x w y k t dil (d + 1)
+  )
+  | _ _ _ _ _ _ _ -> ()
+
+let taps :
+  slice f32 -> slice f32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> f32 ->
+    f32 / diverge :=
+  | x w width k t dil d j s when j < k -> (
+    let frame := t + j * dil - div k 2 * dil;
+    let v     := at x (frame * width) * at w (d * k + j);
+    taps x w width k t dil d (j + 1) (s + v)
+  )
+  | _ _ _ _ _ _ _ _ s -> s
+
+let env.module := env.tiny.kernels

@@ -1,4 +1,3 @@
-import './model_test.mjs';
 import { readFileSync as read } from 'node:fs';
 import assert from 'node:assert/strict';
 import { gunzipSync } from 'node:zlib';
@@ -36,30 +35,16 @@ for (const [voice, n] of [
   assert.ok(pcm.some((x) => Math.abs(x) > 0.1));
 }
 
-for (const name of ['digit', 'voice', 'reading', 'codec', 'prior']) {
+// One call takes a whole input, and no module calls back into JavaScript.
+for (const [name, call] of [
+  ['digit', 'classify'],
+  ['reading', 'read'],
+  ['voice', 'speak'],
+]) {
   const module = new WebAssembly.Module(read(name + '.wasm'));
-  for (const imp of WebAssembly.Module.imports(module)) {
-    assert.equal(imp.kind, 'function');
-    assert.equal(imp.module, 'math');
-    assert.ok(
-      [
-        'round',
-        'narrow',
-        'sin',
-        'cos',
-        'exp',
-        'floor',
-        'sqrt',
-        'log',
-        'cast',
-        'real',
-        'double',
-        'widen',
-        'root',
-        'expf',
-      ].includes(imp.name),
-    );
-  }
+  assert.deepEqual(WebAssembly.Module.imports(module), []);
+  const functions = WebAssembly.Module.exports(module).filter((x) => x.kind === 'function');
+  assert.deepEqual(functions.map((x) => x.name), [call]);
 }
 await assert.rejects(say('あ'.repeat(81)));
 await assert.rejects(say('###', 'awa-voice-2kb.k2fn', ''));

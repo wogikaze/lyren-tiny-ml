@@ -1,0 +1,174 @@
+// Scalar functions of the speech engine, after fdlibm. env.std.math answers for every
+// number with pairs of f64. It takes up to a microsecond and a fifth of the source that
+// next_coda reads in one unit, so nothing here uses it. Outside the range that a
+// function names it gives a NaN.
+let env.core.arith.(bits)
+let env.core.simd.(simd)
+let env.core.num.(f32, f64, i64, u32, u64)
+let env.std.num.f64
+
+let {pub} pi : f64 := 0x1.921fb54442d18p+1
+
+// A bare f64 n is what chapter 15 asks for. The checker does not take it yet.
+let {pub} real : u32 -> f64 :=
+  | n -> bits.f64 (u64 n + 0x4330000000000000) - 0x1p52
+
+// The same for an n below 2^23.
+let {pub} single : u32 -> f32 :=
+  | n -> bits.f32 (n + 0x4b000000) - 0x1p23
+
+// The whole number that x is, from 0 up to the greatest u32.
+let {pub} whole : f64 -> u32 :=
+  | x -> u32 (bits.u64 (x + 0x1p52) & 0xffffffff)
+
+let {pub} sqrt : f64 -> f64 :=
+  | x -> simd.lane 0 (simd.sqrt (simd.splat 2 x))
+
+let {pub} sqrt32 : f32 -> f32 :=
+  | x -> simd.lane 0 (simd.sqrt (simd.splat 4 x))
+
+let {pub} limit : f64 -> f64 -> f64 -> f64 :=
+  | a _ x when x < a -> a
+  | _ b x when x > b -> b
+  | _ _ x            -> x
+
+let size : f64 -> f64 :=
+  | x -> bits.f64 (bits.u64 x & 0x7fffffffffffffff)
+
+// The whole number nearest to x, for one below 2^51.
+let nearest : f64 -> f64 :=
+  | x -> x + 0x1.8p52 - 0x1.8p52
+
+let {pub} floor : f64 -> f64 :=
+  | x -> match nearest x with
+    | n when n > x -> n - 1.0
+    | n            -> n
+
+let nan : f64 := bits.f64 0x7ff8000000000000
+
+// For x between -700 and 700.
+let {pub} exp : f64 -> f64 :=
+  | x when size x < 0x1p-28             -> 1.0 + x
+  | x when size x < 0.34657359027997264 -> 1.0 - (exp_part x / (exp_rest x - 2.0) - x)
+  | x when size x < 700.0 -> (
+    let k  := nearest (x * 0x1.71547652b82fep+0);
+    let hi := x - k * 0x1.62e42feep-1;
+    let lo := k * 0x1.a39ef35793c76p-33;
+    let r  := hi - lo;
+    let y  := 1.0 - (lo - exp_part r / (2.0 - exp_rest r) - hi);
+    bits.f64 (bits.u64 y + (bits.u64 (k + 0x1.8p52) << 52))
+  )
+  | _                     -> nan
+
+let exp_part : f64 -> f64 :=
+  | x -> x * exp_rest x
+
+let exp_rest : f64 -> f64 :=
+  | x -> (
+    let t := x * x;
+    let a := 0x1.6376972bea4d0p-25 * t - 0x1.bbd41c5d26bf1p-20;
+    let b := 0x1.1566aaf25de2cp-14 + t * a;
+    let c := t * b - 0x1.6c16c16bebd93p-9;
+    x - t * (0x1.555555555553ep-3 + t * c)
+  )
+
+let {pub} exp32 : f32 -> f32 :=
+  | x -> f64.to_f32 (exp (f64.of_f32 x))
+
+let {pub} log10 : f64 -> f64 :=
+  | x -> log x * 0.4342944819032518
+
+// For x between 2^-1000 and 2^1000. Split x into 2^k and a number from the root of a half up to the root of 2.
+let {pub} log : f64 -> f64 :=
+  | x when 0x1p-1000 < x ∧ x < 0x1p1000 -> (
+    let word  := bits.u64 x;
+    let high  := u32 (word >> 32);
+    let top   := high & 0xfffff;
+    let up    := (top + 0x95f64) & 0x100000;
+    let k     := real ((high >> 20) + (up >> 20)) - 1023.0;
+    let first := u64 (top + (0x3ff00000 - up)) << 32;
+    log_near k (bits.f64 (first + (word & 0xffffffff)) - 1.0)
+  )
+  | _                                   -> nan
+
+let log_near : f64 -> f64 -> f64 :=
+  | k f when size f < 0x1p-20 -> (
+    let r := f * f * (0.5 - 0.3333333333333333 * f);
+    k * 0x1.62e42feep-1 - (r - k * 0x1.a39ef35793c76p-33 - f)
+  )
+  | k f -> (
+    let s    := f / (2.0 + f);
+    let half := 0.5 * f * f;
+    let r    := log_series (s * s);
+    let low  := s * (half + r) + k * 0x1.a39ef35793c76p-33;
+    k * 0x1.62e42feep-1 - (half - low - f)
+  )
+
+let log_series : f64 -> f64 :=
+  | z -> (
+    let w    := z * z;
+    let a    := 0x1.c71c51d8e78afp-3 + w * 0x1.39a09d078c69fp-3;
+    let b    := 0x1.7466496cb03dep-3 + w * 0x1.2f112df3e5244p-3;
+    let even := w * (0x1.999999997fa04p-2 + w * a);
+    let odd  := 0x1.2492494229359p-2 + w * b;
+    z * (0x1.5555555555593p-1 + w * odd) + even
+  )
+
+// The sine and the cosine of x, for x between -2^19 and 2^19. The quarter turns go in three steps of 33 bits.
+let {pub} turn : f64 -> (f64, f64) :=
+  | x when size x < 0x1p19 -> (
+    let n := nearest (x * 0x1.45f306dc9c883p-1);
+    let t := x - n * 0x1.921fb544p+0;
+    let a := n * 0x1.0b4611a6p-34;
+    let r := t - a;
+    let b := n * 0x1.3198a2e037073p-69 - (t - r - a);
+    let y := r - b;
+    let z := r - y - b;
+    quarter (u32 (bits.u64 (n + 0x1.8p52) & 3)) (sine y z) (cosine y z)
+  )
+  | _                      -> (nan, nan)
+
+let quarter : u32 -> f64 -> f64 -> (f64, f64) :=
+  | 0 s c -> (s, c)
+  | 1 s c -> (c, 0.0 - s)
+  | 2 s c -> (0.0 - s, 0.0 - c)
+  | _ s c -> (0.0 - c, s)
+
+let {pub} sin : f64 -> f64 :=
+  | x -> (
+    let (s, _) := turn x;
+    s
+  )
+
+let {pub} cos : f64 -> f64 :=
+  | x -> (
+    let (_, c) := turn x;
+    c
+  )
+
+// Both take an x up to an eighth of a turn and y, what x lost to rounding.
+let sine : f64 -> f64 -> f64 :=
+  | x y -> (
+    let z := x * x;
+    let v := z * x;
+    let a := z * 0x1.5d93a5acfd57cp-33 - 0x1.ae5e68a2b9cebp-26;
+    let b := 0x1.71de357b1fe7dp-19 + z * a;
+    let c := z * b - 0x1.a01a019c161d5p-13;
+    let r := 0x1.111111110f8a6p-7 + z * c;
+    x - (z * (0.5 * y - v * r) - y + v * 0x1.5555555555549p-3)
+  )
+
+let cosine : f64 -> f64 -> f64 :=
+  | x y -> (
+    let z    := x * x;
+    let a    := 0x1.1ee9ebdb4b1c4p-29 - z * 0x1.8fae9be8838d4p-37;
+    let b    := z * a - 0x1.27e4f809c52adp-22;
+    let c    := 0x1.a01a019cb1590p-16 + z * b;
+    let d    := z * c - 0x1.6c16c16c15177p-10;
+    let r    := z * (0x1.555555555554cp-5 + z * d);
+    let half := 0.5 * z;
+    let w    := 1.0 - half;
+    w + (1.0 - w - half + (z * r - x * y))
+  )
+
+let env.module := env.tiny.scalar

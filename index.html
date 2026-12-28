@@ -7,7 +7,7 @@
 <header><b>LYREN　/　TINY ML</b><a href="https://github.com/wogikaze/lyren-tiny-ml">GitHub ↗</a></header>
 <main>
 <h1>書いて、聴いてみる。</h1>
-<p>Lyren full dialect から生成した Wasm と JavaScript で動く、2 つのデモ。入力は端末内で処理します。</p>
+<p>Lyren full dialect から生成した Wasm で動く、2 つのデモ。入力は端末内で処理します。</p>
 <div class="grid">
 <section>
 <small>01　/　VISION</small>
@@ -19,7 +19,7 @@
 <p id="status" role="status">0 〜 9 の数字に対応</p>
 <hr>
 <a href="https://github.com/jphilleo/mnist-golf-1000">Philleo-993 ↗</a>
-<p>重みを含む Python からデータを読み込みます。畳み込み・プーリング・全結合は Lyren、入力の位置調整と 25 通りの集計は JavaScript です。</p>
+<p>重みを含む Python からデータを読み込みます。重みの復元から 25 通りの位置での判定と集計まで Lyren で書いており、JavaScript は Wasm を 1 回呼ぶだけです。</p>
 <dl id="digits"></dl>
 </section>
 <section>
@@ -35,7 +35,7 @@
 <p id="kana" role="status">24 kHz · モノラル</p>
 <hr>
 <a href="https://sizumita.github.io/awa-tts/">awa-tts ↗</a>
-<p>読み候補・アクセントの選択、畳み込み、行列積、FFT、音源生成を Lyren に移植。文字列処理と各処理の呼び出しには JavaScript を使います。元の音声モデルと読み辞書をそのまま読み込み、Lyren 製の Wasm が端末内で重みを復元し、調音特徴量やスペクトルを生成します。</p>
+<p>テキストの読み付けから音声波形の生成まで、すべて Lyren で書いています。JavaScript は文字列とモデルのファイルを Wasm に渡し、できた波形を受け取るだけ。1 回の合成で Wasm を呼ぶのは「読み」と「音声」の 2 回で、Wasm から JavaScript は呼びません。</p>
 <dl id="speech"></dl>
 </section>
 </div>
