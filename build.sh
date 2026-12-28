@@ -30,9 +30,13 @@ unit() {
     fail next_coda "$t.wire"
   "$graph/convert" < "$t.wire" > "$t.json" || fail convert "$t.json"
   node link.mjs "$t.json" "$pages" "$window"
-  (echo "write given fold share ranges dead line uncalled thread line move uncalled" \
-    "share dead ranges line dead"; cat "$t.json") |
-    "$graph/optimize" > "$t.optimized" || fail optimize "$t.optimized"
+  # All passes, also those that compute loops in lanes. A large module needs more than one
+  # request, and the answer to the others is the next request.
+  (echo "all lanes"; cat "$t.json") > "$t.optimized"
+  while [[ $(head -c 5 "$t.optimized") == @("some "|"all l") ]]; do
+    (printf 'wide '; cat "$t.optimized") > "$t.request"
+    "$tools/optimize" < "$t.request" > "$t.optimized" || fail optimize "$t.optimized"
+  done
   "$graph/compile" < "$t.optimized" > "$t.wasm" || fail compile "$t.wasm"
   wasm-validate --enable-tail-call "$t.wasm"
   cp "$t.wasm" "$name.wasm"

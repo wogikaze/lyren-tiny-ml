@@ -1,7 +1,7 @@
 // From the pitch and the spectra of each frame to samples. Every band goes through
 // windows that move on by a quarter of their size.
 let env.core.arith.(div)
-let env.core.array.(slice, vector)
+let env.core.array.(slice, vec)
 let env.core.bool.(bool, false, true)
 let env.core.effect.(diverge, fail, state)
 let env.core.failure.(bounds, oom)
@@ -20,7 +20,7 @@ let tau : f64 := 6.283185307179586
 // Twiddles of every stage behind one another: those of a half h begin at h - 1. A
 // running product gives them, once for all the blocks of a stage.
 let twiddles :
-  u32 -> u32 -> mut (vector f64) -> mut (vector f64) ->
+  u32 -> u32 -> mut (vec f64) -> mut (vec f64) ->
     () / alloc, fail oom, fail bounds, state, diverge :=
   | half n wr wi when half < n -> (
     let (b, a) := turn (tau / real (half * 2));
@@ -30,7 +30,7 @@ let twiddles :
   | _ _ _ _ -> ()
 
 let turned :
-  f64 -> f64 -> f64 -> f64 -> u32 -> mut (vector f64) -> mut (vector f64) ->
+  f64 -> f64 -> f64 -> f64 -> u32 -> mut (vec f64) -> mut (vec f64) ->
     () / alloc, fail oom, fail bounds, state, diverge :=
   | _ _ _ _ 0 _ _   -> ()
   | a b x y n wr wi -> (
@@ -238,7 +238,7 @@ let disperse :
   | _ _ _ -> ()
 
 let hann :
-  u32 -> u32 -> mut (vector f64) -> () / alloc, fail oom, fail bounds, state, diverge :=
+  u32 -> u32 -> mut (vec f64) -> () / alloc, fail oom, fail bounds, state, diverge :=
   | n i w when i < n -> (
     put (0.5 - 0.5 * cos (tau * real i / real n)) w;
     hann n (i + 1) w
@@ -274,8 +274,7 @@ let least : u32 -> u32 -> u32 :=
   | _ b            -> b
 
 let pulses :
-  slice f64 -> u32 -> u32 -> f64 -> mut (vector f64) ->
-    () / fail bounds, state, diverge :=
+  slice f64 -> u32 -> u32 -> f64 -> mut (vec f64) -> () / fail bounds, state, diverge :=
   | f0 h t phase src when t < slice.len f0 -> (
     let at   := h + 256 * t;
     let a    := get f0 t;
@@ -287,38 +286,38 @@ let pulses :
 
 // Add one band to the output.
 let shape :
-  provider -> u32 -> bool -> slice f64 -> slice f64 -> slice f32 -> mut (vector f64) ->
-    mut (vector f64) -> mut (vector f64) -> mut (slice f64) ->
+  provider -> u32 -> bool -> slice f64 -> slice f64 -> slice f32 -> mut (vec f64) ->
+    mut (vec f64) -> mut (vec f64) -> mut (slice f64) ->
     () / alloc, fail oom, fail bounds, state, diverge :=
   | store n voiced f0 spec phase src acc gain out -> (
     let h     := div n 2;
     let count := slice.len out;
-    let size  := vector.len src;
-    let wr : vector f64 := mut (empty store);
-    let wi : vector f64 := mut (empty store);
+    let size  := vec.len src;
+    let wr : vec f64 := mut (empty store);
+    let wi : vec f64 := mut (empty store);
     twiddles 1 n wr wi;
-    let w : vector f64 := mut (empty store);
+    let w : vec f64 := mut (empty store);
     hann n 0 w;
-    let r : vector f64 := mut (filled store (f64 0.0) n);
-    let m : vector f64 := mut (filled store (f64 0.0) n);
-    let a : vector f64 := mut (filled store (f64 0.0) n);
-    let b : vector f64 := mut (filled store (f64 0.0) n);
+    let r : vec f64 := mut (filled store (f64 0.0) n);
+    let m : vec f64 := mut (filled store (f64 0.0) n);
+    let a : vec f64 := mut (filled store (f64 0.0) n);
+    let b : vec f64 := mut (filled store (f64 0.0) n);
     clear src[0..size]  0;
     clear acc[0..size]  0;
     clear gain[0..size] 0;
     match voiced with
       | true  -> pulses f0 h 0 0.0 src
       | false -> hiss src[h..h + count] 0;
-    windows voiced spec phase (vector.view wr) (vector.view wi) (vector.view w) n (
+    windows voiced spec phase (vec.view wr) (vec.view wi) (vec.view w) n (
       slice.len f0 - 1
     ) 0 (count + 3 * div n 4) src acc gain r m a b;
-    mixed (vector.view acc) (vector.view gain) h 0 out
+    mixed (vec.view acc) (vec.view gain) h 0 out
   )
 
 let windows :
   bool -> slice f64 -> slice f32 -> slice f64 -> slice f64 -> slice f64 -> u32 -> u32 ->
-    u32 -> u32 -> mut (vector f64) -> mut (vector f64) -> mut (vector f64) ->
-    mut (vector f64) -> mut (vector f64) -> mut (vector f64) -> mut (vector f64) ->
+    u32 -> u32 -> mut (vec f64) -> mut (vec f64) -> mut (vec f64) -> mut (vec f64) ->
+    mut (vec f64) -> mut (vec f64) -> mut (vec f64) ->
     () / fail bounds, state, diverge :=
   | voiced spec phase wr wi w n last at end src acc gain r m a b when at < end -> (
     let h     := div n 2;
@@ -330,21 +329,21 @@ let windows :
     fft a[0..n] b[0..n] wr wi 1.0;
     causal a[0..n] h (real n) 0;
     disperse a[0..n] phase 0;
-    let heard := vector.view src;
+    let heard := vec.view src;
     window heard[at..at + n] w r[0..n] 0;
     clear m[0..n] 0;
     fft r[0..n] m[0..n] wr wi (-1.0);
     clear b[0..n] 0;
     fft a[0..n] b[0..n] wr wi (-1.0);
-    let size  := vector.view a;
-    let angle := vector.view b;
+    let size  := vec.view a;
+    let angle := vec.view b;
     filter r[0..bins] m[0..bins] size[0..bins] angle[0..bins] 0;
     m[0] := 0.0;
     m[h] := 0.0;
     mirror r[0..n] 1.0 n 1;
     mirror m[0..n] (-1.0) n 1;
     fft r[0..n] m[0..n] wr wi 1.0;
-    overlap acc[at..at + n] gain[at..at + n] (vector.view r) w (1.0 / real n) 0;
+    overlap acc[at..at + n] gain[at..at + n] (vec.view r) w (1.0 / real n) 0;
     windows voiced spec phase wr wi w n last (at + div n 4) end src acc gain r m a b
   )
   | _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ -> ()
@@ -382,7 +381,7 @@ let energy : slice f64 -> u32 -> f64 -> f64 / fail bounds, diverge :=
 
 // The level of every 20 ms in dB, and the greatest one.
 let levels :
-  slice f64 -> u32 -> f64 -> mut (vector f64) ->
+  slice f64 -> u32 -> f64 -> mut (vec f64) ->
     f64 / alloc, fail oom, fail bounds, state, diverge :=
   | xs i top out when i + 480 ≤ slice.len xs -> (
     let v := 10.0 * log10 (energy xs[i..i + 480] 0 0.0 / 480.0 + 0.0000000001);
@@ -436,22 +435,22 @@ let {pub} vocode :
     mut (slice f32) -> () / alloc, fail oom, fail bounds, state, diverge :=
   | r f0 harmonics noise phase first last pcm -> (
     let count := slice.len f0 * 256;
-    let src  : vector f64 := mut (filled r (f64 0.0) (count + 1024));
-    let acc  : vector f64 := mut (filled r (f64 0.0) (count + 1024));
-    let gain : vector f64 := mut (filled r (f64 0.0) (count + 1024));
-    let out  : vector f64 := mut (filled r (f64 0.0) count);
+    let src  : vec f64 := mut (filled r (f64 0.0) (count + 1024));
+    let acc  : vec f64 := mut (filled r (f64 0.0) (count + 1024));
+    let gain : vec f64 := mut (filled r (f64 0.0) (count + 1024));
+    let out  : vec f64 := mut (filled r (f64 0.0) count);
     shape r 512 true f0 harmonics phase src acc gain out[0..count];
     shape r 256 false f0 noise phase[0..0] src acc gain out[0..count];
     faded out[0..count] (edge first) (edge last) 0;
-    let loud : vector f64 := mut (empty r);
-    let top   := levels (vector.view out) 0 (-1000.0) loud;
-    let level := mean (vector.view loud) (top - 25.0) 0 0.0 0;
+    let loud : vec f64 := mut (empty r);
+    let top   := levels (vec.view out) 0 (-1000.0) loud;
+    let level := mean (vec.view loud) (top - 25.0) 0 0.0 0;
     let g     := limit 0.5 2.5 (exp ((-18.0 - level) * 0.11512925464970229));
     let most  := peak out[0..count] g 0 0.0;
     let scale := match most > 0.97 with
       | true  -> 0.97 / most
       | false -> 1.0;
-    written (vector.view out) scale 0 pcm
+    written (vec.view out) scale 0 pcm
   )
 
 let env.module := env.tiny.vocoder

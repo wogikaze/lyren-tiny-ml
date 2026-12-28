@@ -3,6 +3,7 @@
 Measured in December 2026 at revision d183e5b33, on the way
 `lsp_parse`, `lsp_check`, `lsp_settle`, `next_coda` in Library mode, `optimize`,
 `compile`. Each line has the smallest program that shows it where that is short.
+Since fdaf55741 the type `vector` is called `vec`, and src/ says so too.
 
 ## Faults
 
@@ -17,7 +18,7 @@ Measured in December 2026 at revision d183e5b33, on the way
   place without a fault, and moving the declaration to the front makes it pass. About
   290 copies of a guarded copy loop show it. A `limit` would name the cause. A row
   with `fail bounds` avoids it, which src/acoustic.lyr and src/vocoder.lyr do.
-* **`vector.truncate` passes the checker and not `next_coda`.**
+* **`vector.truncate` passes the checker and not `next_coda`.** Fixed in f60d082b1.
 * **The arms of a `match` cannot be a range and a call.** `match b with | true ->
   xs[0..0] | false -> whole xs` ends with `unsupported expression`.
 * **A start without a type stops a range.** After `let from := match b with | true -> 0

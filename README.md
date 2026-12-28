@@ -69,7 +69,7 @@ byte-identical to web/models/ at the awa-tts revision linked above.
 
 Use Linux x86-64, WABT and Node 22 or newer.
 In a trusted [Lyren checkout](https://github.com/ubugeeei-prod/lyren) at revision
-47cb0c472 or later run these commands. The modules here come from that revision.
+f41582f29 or later run these commands. The modules here come from that revision.
 LYREN.md lists what the port ran into.
 
 ```bash
@@ -88,13 +88,14 @@ node test.mjs
 python3 -m http.server 8000 --bind 127.0.0.1
 ```
 
-bundle.mjs joins the modules with the parts of Lyren's standard library that they
-use. The full-dialect parser, checker, settlement and next_coda library filters
-compile this unit, and Coda optimizes it and emits core Wasm. link.mjs moves the end
-of the heap, which next_coda puts four pages behind the static data, and keeps
-the pages behind it for the arrays that JavaScript passes. WABT validates each
-module. Use a current browser with Wasm tail calls. Pass t10k-images-idx3-ubyte.gz to
-test.mjs to also check the first ten official MNIST test images.
+bundle.mjs joins the modules with the parts of Lyren's standard library that
+they use. The full-dialect parser, checker, settlement and next_coda library
+filters compile this unit, and Coda optimizes it and emits core Wasm. link.mjs
+moves the end of the heap, which next_coda puts four pages behind the static
+data, and keeps the pages behind it for the arrays that JavaScript passes. WABT
+validates each module. Use a current browser with tail calls and vectors in
+Wasm. Pass t10k-images-idx3-ubyte.gz to test.mjs to also check the first ten
+official MNIST test images.
 
 sizes.mjs measures local files. The upstream awa baseline uses the byte lengths
 of both original .cpp files and the shared header counted once, and both

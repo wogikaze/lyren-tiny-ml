@@ -1,5 +1,5 @@
 // The root of digit.wasm: one call from the pixels of a digit to its ten scores.
-let env.core.array.(slice, vector)
+let env.core.array.(slice, vec)
 let env.core.arith.(bits, div)
 let env.core.bool.(bool, false, true)
 let env.core.effect.(diverge, fail, state)
@@ -47,7 +47,7 @@ let scale : u32 -> f32 :=
   | _              -> 0.62967
 
 let weights :
-  slice u8 -> u32 -> mut (vector f32) -> () / alloc, fail oom, state, diverge :=
+  slice u8 -> u32 -> mut (vec f32) -> () / alloc, fail oom, state, diverge :=
   | source i w when i < 986 -> (
     put ((single (byte source (i + 4)) - 71.0) * scale i) w;
     weights source (i + 1) w
@@ -56,7 +56,7 @@ let weights :
 
 // The filters of the later layers are products of two small matrices.
 let kernels :
-  slice f32 -> u32 -> mut (vector f32) -> () / alloc, fail oom, state, diverge :=
+  slice f32 -> u32 -> mut (vec f32) -> () / alloc, fail oom, state, diverge :=
   | w n k when n < 576 -> (
     let i     := 786 + 3 * div n 9;
     let j     := 10 + (n - div n 9 * 9) + 27 * div n 72;
@@ -169,23 +169,23 @@ let drawn : slice u8 -> mut (slice f32) -> u32 -> u32 -> u32 -> () / state, dive
   | _ _ _ _ _ -> ()
 
 let shifts :
-  slice u8 -> slice f32 -> slice f32 -> mut (vector f32) -> mut (vector f32) ->
-    mut (vector f32) -> mut (slice f32) -> u32 -> () / fail bounds, state, diverge :=
+  slice u8 -> slice f32 -> slice f32 -> mut (vec f32) -> mut (vec f32) ->
+    mut (vec f32) -> mut (slice f32) -> u32 -> () / fail bounds, state, diverge :=
   | pixels w k a b mean scores i when i < 25 -> (
     let down := div i 5;
     clear a[0..7200] 0;
     drawn pixels a[0..7200] down (i - down * 5) 0;
-    layer (vector.view a) b[0..7200] w[706..778] w[778..786] 30 1;
-    layer (vector.view b) a[0..7200] k w[978..986] 30 8;
-    layer (vector.view a) b[0..7200] k w[978..986] 30 8;
+    layer (vec.view a) b[0..7200] w[706..778] w[778..786] 30 1;
+    layer (vec.view b) a[0..7200] k w[978..986] 30 8;
+    layer (vec.view a) b[0..7200] k w[978..986] 30 8;
     clear a[0..7200] 0;
-    pool (vector.view b) a[0..7200] 30 16 0 0 0;
-    layer (vector.view a) b[0..7200] k w[978..986] 16 8;
-    layer (vector.view b) a[0..7200] k w[978..986] 16 8;
+    pool (vec.view b) a[0..7200] 30 16 0 0 0;
+    layer (vec.view a) b[0..7200] k w[978..986] 16 8;
+    layer (vec.view b) a[0..7200] k w[978..986] 16 8;
     clear b[0..7200] 0;
-    pool (vector.view a) b[0..7200] 16 9 0 0 0;
-    averages (vector.view b) mean[0..48] 0;
-    scored (vector.view mean) w scores 0;
+    pool (vec.view a) b[0..7200] 16 9 0 0 0;
+    averages (vec.view b) mean[0..48] 0;
+    scored (vec.view mean) w scores 0;
     shifts pixels w k a b mean scores (i + 1)
   )
   | _ _ _ _ _ _ _ _ -> ()
@@ -196,13 +196,13 @@ let {pub} classify :
     () / alloc, fail oom, fail bounds, state, diverge :=
   | source pixels scores -> (
     let r := arena 0x100000;
-    let w : vector f32 := mut (empty r);
+    let w : vec f32 := mut (empty r);
     weights source 0 w;
-    let k : vector f32 := mut (empty r);
-    kernels (vector.view w) 0 k;
-    let a    : vector f32 := mut (filled r (f32 0.0) 7200);
-    let b    : vector f32 := mut (filled r (f32 0.0) 7200);
-    let mean : vector f32 := mut (filled r (f32 0.0) 48);
+    let k : vec f32 := mut (empty r);
+    kernels (vec.view w) 0 k;
+    let a    : vec f32 := mut (filled r (f32 0.0) 7200);
+    let b    : vec f32 := mut (filled r (f32 0.0) 7200);
+    let mean : vec f32 := mut (filled r (f32 0.0) 48);
     clear scores 0;
-    shifts pixels (vector.view w) (vector.view k) a b mean scores 0
+    shifts pixels (vec.view w) (vec.view k) a b mean scores 0
   )
