@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="ja">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Tiny ML · Lyren</title>
+<link rel="stylesheet" href="style.css">
+<header><b>LYREN　/　TINY ML</b><a href="https://github.com/wogikaze/lyren-tiny-ml">GitHub ↗</a></header>
+<main>
+<h1>書いて、聴いてみる。</h1>
+<p>Lyren full dialect で推論の一部を実装した、2 つの WebAssembly デモ。入力は端末内で処理します。</p>
+<div class="grid">
+<section>
+<small>01　/　VISION</small>
+<h2>手書き数字の認識</h2>
+<p>枠に数字を 1 つ書くと、ペンを離したときに判定します。</p>
+<div class="input"><canvas id="pad" width="280" height="280" aria-label="数字を描く欄"></canvas>
+<div class="prediction"><small>予測</small><strong id="answer" aria-live="polite">–</strong>
+<button id="clear">消す</button></div></div>
+<p id="status" role="status">0 〜 9 の数字に対応</p>
+<hr>
+<a href="https://github.com/jphilleo/mnist-golf-1000">Philleo-993 ↗</a>
+<p>重みを含む Python からデータを読み込みます。畳み込み・プーリング・全結合は Lyren、入力の位置調整と 25 通りの集計は JavaScript です。</p>
+<dl id="digits"></dl>
+</section>
+<section>
+<small>02　/　SPEECH</small>
+<h2>日本語の音声合成</h2>
+<p>文章を入力して、モデルごとの声を聴き比べられます。</p>
+<textarea id="phrase" maxlength="80" aria-label="読み上げる文章">今日はいい天気ですね。</textarea>
+<div class="controls">
+<label>音声<select id="voice"><option value="awa-voice-2kb.k2fn">標準 · 2,016 B</option><option value="awa-voice-754b.a5v2">軽量 · 754 B</option></select></label>
+<label>読み変換<select id="reading"><option value="awa-g2p-5kb.ag2u">1,050 字</option><option value="awa-g2p.ag2u">1,200 字</option><option value="">かな入力</option></select></label>
+</div>
+<button id="say">▶　合成して再生</button>
+<p id="kana" role="status">24 kHz · モノラル</p>
+<hr>
+<a href="https://sizumita.github.io/awa-tts/">awa-tts ↗</a>
+<p>助詞・読み候補の選択、行列積、深さ方向の畳み込み、ピッチ補間、FFT のバタフライ演算を Lyren に移植。モデル展開、文章解析やボコーダーの残りは C++ です。</p>
+<dl id="speech"></dl>
+</section>
+</div>
+<footer>サイズは非圧縮のファイル長（gzip 表記を除く）。モデルは Wasm に含みません。両デモ共通の <a href="engines.mjs">実行用 JS</a> は <span id="js"></span>。画面・ワーカー等は別です。<br>
+<a href="MNIST-LICENSE">© Joe Philleo · MIT</a>　<a href="NOTICE">© awa-tts contributors</a> · <a href="LICENSE">Apache 2.0</a>
+</footer>
+</main>
+<script type="module" src="app.mjs"></script>
+</html>

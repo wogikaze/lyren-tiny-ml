@@ -1,0 +1,40 @@
+
+let at : slice f32 -> u32 -> f32 :=
+  | xs i when i < slice.len xs -> xs[i]
+  | _ _ -> 0.0
+
+// One output of a strided matrix product, including RMS sums.
+let {pub} dot :
+  slice f32 -> slice f32 -> u32 -> u32 -> f32 -> f32 / diverge :=
+  | x w stride i s when i < slice.len x ->
+    dot x w stride (i + 1) (s + at x i * at w (i * stride))
+  | _ _ _ _ s -> s
+
+let {pub} depth :
+  slice f32 -> slice f32 -> u32 -> u32 -> u32 -> u32 -> f32 -> f32 / diverge :=
+  | x w width t dilation j s when j < slice.len w -> (
+    let frame := t + j * dilation - div (slice.len w) 2 * dilation;
+    let v := at x (frame * width);
+    depth x w width t dilation (j + 1) (s + v * at w j)
+  )
+  | _ _ _ _ _ _ s -> s
+
+let {pub} pitch : f32 -> f32 -> f32 -> f32 -> f32 -> f32 :=
+  | a b x y z -> b * b * x + 2.0 * a * b * y + a * a * z
+
+// One block of radix-two butterflies, with a running complex twiddle.
+let {pub} butterflies :
+  mut (slice f64) -> mut (slice f64) -> u32 -> u32 -> f64 -> f64 ->
+  f64 -> f64 -> () / state, diverge :=
+  | r m u v a b wr wi when u < div (slice.len r) 2 ∧ u < slice.len r ∧ v < slice.len r ∧ u < slice.len m ∧ v < slice.len m -> (
+    let tr := r[v] * wr - m[v] * wi;
+    let ti := r[v] * wi + m[v] * wr;
+    let x := r[u];
+    let y := m[u];
+    r[v] := x - tr;
+    m[v] := y - ti;
+    r[u] := x + tr;
+    m[u] := y + ti;
+    butterflies r m (u + 1) (v + 1) a b (wr * a - wi * b) (wr * b + wi * a)
+  )
+  | _ _ _ _ _ _ _ _ -> ()

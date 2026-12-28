@@ -1,0 +1,52 @@
+let kanji : u32 -> bool :=
+  | c when 19968 ≤ c ∧ c ≤ 40959 -> true
+  | 12293 -> true
+  | _ -> false
+
+let script : u32 -> bool :=
+  | c when 12449 ≤ c ∧ c ≤ 12538 -> true
+  | 12540 -> true
+  | c -> kanji c
+
+let particle : u32 -> bool :=
+  | 12375 -> true
+  | 12428 -> true
+  | 12398 -> true
+  | 12371 -> true
+  | 12381 -> true
+  | 12354 -> true
+  | 12395 -> true
+  | 12391 -> true
+  | 12390 -> true
+  | 12392 -> true
+  | 12418 -> true
+  | 12435 -> true
+  | 12363 -> true
+  | 12394 -> true
+  | c -> script c
+
+let boundary : u32 -> bool :=
+  | 12289 -> true
+  | 12290 -> true
+  | 32 -> true
+  | c -> kanji c
+
+let {pub} kana : u32 -> u32 -> u32 -> u32 :=
+  | _ 12434 _ -> 12458
+  | 12362 12399 12424 -> 12495
+  | 12371 12399 12424 -> 12495
+  | p 12399 n when p > 0 ∧ particle p -> 12527
+  | p 12399 n when p > 0 ∧ boundary n -> 12527
+  | p 12408 _ when script p -> 12456
+  | 12398 12408 _ -> 12456
+  | 12392 12408 _ -> 12456
+  | _ c _ -> c + 96
+
+// Overrides are ordered by both neighbors, next only, then previous only.
+let {pub} choose : u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
+  | _ _ count a _ _ when a < count -> a
+  | _ _ count _ b _ when b < count -> b
+  | _ _ count _ _ c when c < count -> c
+  | p _ _ _ _ _ when kanji p -> 0
+  | _ n _ _ _ _ when kanji n -> 0
+  | _ _ _ _ _ _ -> 1

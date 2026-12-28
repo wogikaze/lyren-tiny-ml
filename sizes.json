@@ -1,0 +1,19 @@
+{
+  "originalCpp": 111293,
+  "originalWasm": 51960,
+  "acoustic.wasm": 35330,
+  "digit.lyr": 2513,
+  "digit.wasm": 1285,
+  "g2p.wasm": 16682,
+  "reading.lyr": 1311,
+  "reading.wasm": 798,
+  "voice.lyr": 1455,
+  "voice.wasm": 988,
+  "engines.mjs": 3459,
+  "models/awa-g2p-5kb.ag2u": 5619,
+  "models/awa-g2p.ag2u": 6377,
+  "models/awa-voice-2kb.k2fn": 2016,
+  "models/awa-voice-754b.a5v2": 754,
+  "models/model.py": 1571,
+  "models/model.py.gz": 993
+}
