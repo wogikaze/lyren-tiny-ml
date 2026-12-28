@@ -50,3 +50,59 @@ let {pub} choose : u32 -> u32 -> u32 -> u32 -> u32 -> u32 -> u32 :=
   | p _ _ _ _ _ when kanji p -> 0
   | _ n _ _ _ _ when kanji n -> 0
   | _ _ _ _ _ _ -> 1
+
+// The compressed dictionary uses the low sixteen bits of the context key.
+let mix : u64 -> u64 :=
+  | h -> (
+    let a := (h ^ (h >> 30)) * 0xbf58476d1ce4e5b9;
+    let b := (a ^ (a >> 27)) * 0x94d049bb133111eb;
+    b ^ (b >> 31)
+  )
+
+let {pub} context : u32 -> u32 -> u32 -> u32 -> u64 :=
+  | tag p c n -> (
+    let a := u64 tag * 0x9e3779b97f4a7c15;
+    let b := u64 (p + 1) * 0xbf58476d1ce4e5b9;
+    let d := u64 (c + 1) * 0x94d049bb133111eb;
+    let e := u64 (n + 1) * 0x517cc1b727220a95;
+    mix (a + b + d + e) & 65535
+  )
+
+let {pub} accent : u32 -> u32 -> u32 -> u32 -> u32 :=
+  | p c n act -> (
+    let head := starts p c (act & 4);
+    head + fall p c n (act & 3)
+  )
+
+let starts : u32 -> u32 -> u32 -> u32 :=
+  | 12399 c _ when script c -> 4
+  | 12364 c _ when script c -> 4
+  | 12434 c _ when script c -> 4
+  | 12395 c _ when script c -> 4
+  | 12391 c _ when script c -> 4
+  | 12392 c _ when script c -> 4
+  | 12408 c _ when script c -> 4
+  | 12418 c _ when script c -> 4
+  | _ _ head -> head
+
+let fall : u32 -> u32 -> u32 -> u32 -> u32 :=
+  | _ 12414 12377 _ -> 1
+  | _ 12414 12375 _ -> 1
+  | 12414 12379 12435 _ -> 1
+  | _ _ _ f -> f
+
+let {pub} tone : u32 -> u32 -> u32 -> u32 -> u32 :=
+  | i n _ 1 when i + 1 = n -> 3
+  | 0 _ 1 _ -> 3
+  | 0 _ _ _ -> 1
+  | i _ k _ when i + 1 = k -> 3
+  | i _ k _ when i ≥ k ∧ k > 0 -> 1
+  | _ _ _ _ -> 2
+
+let {pub} voicing : u32 -> f32 :=
+  | t when 8 ≤ t ∧ t ≤ 12 -> 1.0
+  | 35 -> 0.5
+  | 36 -> -0.5
+  | t when 13 ≤ t ∧ t ≤ 17 -> -0.5
+  | t when t < 8 -> -1.0
+  | _ -> 0.0

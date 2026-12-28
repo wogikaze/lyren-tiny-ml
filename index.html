@@ -7,7 +7,7 @@
 <header><b>LYREN　/　TINY ML</b><a href="https://github.com/wogikaze/lyren-tiny-ml">GitHub ↗</a></header>
 <main>
 <h1>書いて、聴いてみる。</h1>
-<p>Lyren full dialect で推論の一部を実装した、2 つの WebAssembly デモ。入力は端末内で処理します。</p>
+<p>Lyren full dialect から生成した Wasm と JavaScript で動く、2 つのデモ。入力は端末内で処理します。</p>
 <div class="grid">
 <section>
 <small>01　/　VISION</small>
@@ -28,18 +28,18 @@
 <p>文章を入力して、モデルごとの声を聴き比べられます。</p>
 <textarea id="phrase" maxlength="80" aria-label="読み上げる文章">今日はいい天気ですね。</textarea>
 <div class="controls">
-<label>音声<select id="voice"><option value="awa-voice-2kb.k2fn">標準 · 2,016 B</option><option value="awa-voice-754b.a5v2">軽量 · 754 B</option></select></label>
+<label>音声<select id="voice"><option value="awa-voice-2kb.k2fn">標準</option><option value="awa-voice-754b.a5v2">軽量</option></select></label>
 <label>読み変換<select id="reading"><option value="awa-g2p-5kb.ag2u">1,050 字</option><option value="awa-g2p.ag2u">1,200 字</option><option value="">かな入力</option></select></label>
 </div>
 <button id="say">▶　合成して再生</button>
 <p id="kana" role="status">24 kHz · モノラル</p>
 <hr>
 <a href="https://sizumita.github.io/awa-tts/">awa-tts ↗</a>
-<p>助詞・読み候補の選択、行列積、深さ方向の畳み込み、ピッチ補間、FFT のバタフライ演算を Lyren に移植。モデル展開、文章解析やボコーダーの残りは C++ です。</p>
+<p>読み候補・アクセントの選択、畳み込み、行列積、FFT、音源生成を Lyren に移植。文字列処理と各処理の呼び出しには JavaScript を使います。モデルは展開した数値や辞書を gzip で再圧縮して配信します。</p>
 <dl id="speech"></dl>
 </section>
 </div>
-<footer>サイズは非圧縮のファイル長（gzip 表記を除く）。モデルは Wasm に含みません。両デモ共通の <a href="engines.mjs">実行用 JS</a> は <span id="js"></span>。画面・ワーカー等は別です。<br>
+<footer>サイズは配信ファイルのバイト数（HTTP 圧縮前）。モデルは Wasm に含みません。両デモ共通の <a href="engines.mjs">実行用 JS</a> は <span id="js"></span>。画面・ワーカー等は別です。<br>
 <a href="MNIST-LICENSE">© Joe Philleo · MIT</a>　<a href="NOTICE">© awa-tts contributors</a> · <a href="LICENSE">Apache 2.0</a>
 </footer>
 </main>
