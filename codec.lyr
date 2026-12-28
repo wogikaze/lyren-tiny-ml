@@ -1,0 +1,256 @@
+// Awa's MSB-first bit streams and 30-bit arithmetic coder. The input
+// slice holds one unsigned octet per word. Zero padding terminates a stream.
+let get : slice u32 -> u32 -> u32 :=
+  | x i when i < slice.len x -> x[i]
+  | _ _ -> 0
+
+let bit : slice u32 -> u32 -> u32 :=
+  | x i -> (get x (i >> 3) >> (7 - (i & 7))) & 1
+
+let read_bits : slice u32 -> u32 -> u32 -> u32 -> u32 / diverge :=
+  | x i n v when n > 0 -> read_bits x (i + 1) (n - 1) (v * 2 + bit x i)
+  | _ _ _ v -> v
+
+// AG2U interleaves delta-coded keys with fixed-width values.
+let unary : slice u32 -> u32 -> u32 / diverge :=
+  | x i when bit x i = 1 -> unary x (i + 1)
+  | _ i -> i
+
+let {pub} rice :
+  slice u32 -> mut (slice u32) -> u32 -> u32 -> u32 -> u32 -> u32 / state, diverge :=
+  | x out pos k base i when i < slice.len out ∧ k < 16 -> (
+    let end_at := unary x pos;
+    let high := (end_at - pos) << k;
+    let v := base + high + read_bits x (end_at + 1) k 0;
+    out[i] := v;
+    rice x out (end_at + 1 + k) k (v + 1) (i + 1)
+  )
+  | _ _ pos _ _ _ -> pos
+
+let {pub} fixed :
+  slice u32 -> mut (slice u32) -> u32 -> u32 -> u32 -> u32 / state, diverge :=
+  | x out pos k i when i < slice.len out -> (
+    out[i] := read_bits x pos k 0;
+    fixed x out (pos + k) k (i + 1)
+  )
+  | _ _ pos _ _ -> pos
+
+// Split at bit 14 so floor(span * frequency / 16384) fits in u32.
+let boundary : u32 -> u32 -> u32 :=
+  | span freq -> (span >> 14) * freq + (((span & 16383) * freq) >> 14)
+
+let locate : slice u32 -> u32 -> u32 -> u32 -> u32 -> u32 / diverge :=
+  | c span offset a b when a + 1 < b -> (
+    let mid := (a + b) >> 1;
+    match boundary span (get c mid) ≤ offset with
+      | true -> locate c span offset mid b
+      | false -> locate c span offset a mid
+  )
+  | _ _ _ a _ -> a
+
+let shift_base : u32 -> u32 -> u32 :=
+  | _ hi when hi < 536870912 -> 0
+  | lo _ when lo ≥ 536870912 -> 536870912
+  | lo hi when lo ≥ 268435456 ∧ hi < 805306368 -> 268435456
+  | _ _ -> 1073741824
+
+let normalize :
+  slice u32 -> u32 -> u32 -> u32 -> u32 -> (u32, u32, u32, u32) / diverge :=
+  | x pos lo hi v when shift_base lo hi < 1073741824 -> (
+    let delta := shift_base lo hi;
+    let next := (v - delta) * 2 + bit x pos;
+    normalize x (pos + 1) ((lo - delta) * 2) ((hi - delta) * 2 + 1) next
+  )
+  | _ pos lo hi v -> (pos, lo, hi, v)
+
+let {pub} begin : slice u32 -> u32 / diverge :=
+  | x -> read_bits x 0 30 0
+
+let {pub} decode :
+  slice u32 -> slice u32 -> mut (slice u32) -> u32 -> u32 -> u32 -> u32 -> u32 ->
+  (u32, u32, u32, u32) / state, diverge :=
+  | x c out pos lo hi v i when i < slice.len out -> (
+    let span := hi - lo + 1;
+    let symbol := locate c span (v - lo) 0 (slice.len c - 1);
+    let a := lo + boundary span (get c symbol);
+    let b := lo + boundary span (get c (symbol + 1)) - 1;
+    let (p, l, h, value) := normalize x pos a b v;
+    out[i] := symbol;
+    decode x c out p l h value (i + 1)
+  )
+  | _ _ _ pos lo hi v _ -> (pos, lo, hi, v)
+
+// Bound to scalar host functions in link.mjs.
+let {pub} math_real : u32 -> f64 :=
+  | _ -> 0.0
+
+let {pub} math_round : f64 -> u32 :=
+  | _ -> 0
+
+let {pub} math_exp : f64 -> f64 :=
+  | x -> x
+
+let {pub} math_expf : f32 -> f32 :=
+  | x -> x
+
+let {pub} math_cast : u32 -> f32 :=
+  | _ -> 0.0
+
+// Voice probabilities use a point mass at zero and exponential tails.
+// Dictionary distributions are uniform or use squared byte weights.
+let weight : slice u32 -> u32 -> u32 -> f64 :=
+  | _ 1 15 -> 0.0
+  | q 1 i -> (
+    let beta := 0.15 + math_real (get q 1) / 255.0 * 2.5;
+    math_exp ((0.0 - beta) * distance i) + 0.0
+  )
+  | q 0 i when i < slice.len q -> math_real (q[i] * q[i]) + 0.0
+  | _ _ _ -> 1.0
+
+let distance : u32 -> f64 :=
+  | i when i < 15 -> math_real (15 - i) + 0.0
+  | i -> math_real (i - 15) + 0.0
+
+let total : slice u32 -> u32 -> u32 -> u32 -> f64 -> f64 / diverge :=
+  | q mode n i s when i < n -> total q mode n (i + 1) (s + weight q mode i)
+  | _ _ _ _ s -> s
+
+let probability : slice u32 -> u32 -> u32 -> f64 -> f64 :=
+  | q 1 15 _ -> 0.05 + math_real (get q 0) / 255.0 * 0.9
+  | q 1 i s -> (
+    let p := 0.05 + math_real (get q 0) / 255.0 * 0.9;
+    (1.0 - p) * (weight q 1 i / s)
+  )
+  | q mode i s -> weight q mode i / s
+
+let count : slice u32 -> u32 -> u32 -> u32 -> f64 -> u32 :=
+  | q mode n i s when s > 0.0 -> (
+    match math_round (probability q mode i s * math_real (16384 - n)) with
+      | 0 -> 1
+      | c -> c
+  )
+  | _ _ _ _ _ -> 1
+
+let {pub} cdf : slice u32 -> u32 -> mut (slice u32) -> () / state, diverge :=
+  | q mode c when slice.len c > 1 -> (
+    let n := slice.len c - 1;
+    let s := total q mode n 0 0.0;
+    c[0] := 0;
+    accumulate q mode c s 0 0 0 0
+  )
+  | _ _ _ -> ()
+
+let accumulate :
+  slice u32 -> u32 -> mut (slice u32) -> f64 -> u32 -> u32 -> u32 -> u32 ->
+  () / state, diverge :=
+  | q mode c s i sum best peak when i + 1 < slice.len c -> (
+    let f := count q mode (slice.len c - 1) i s;
+    let next := sum + f;
+    c[i + 1] := next;
+    match f > peak with
+      | true -> accumulate q mode c s (i + 1) next i f
+      | false -> accumulate q mode c s (i + 1) next best peak
+  )
+  | _ 1 c _ _ sum _ _ -> correct c 16 (16384 - sum)
+  | _ _ c _ _ sum best _ -> correct c (best + 1) (16384 - sum)
+
+let correct : mut (slice u32) -> u32 -> u32 -> () / state, diverge :=
+  | c i delta when i < slice.len c -> (
+    let adjusted := c[i] + delta;
+    c[i] := adjusted;
+    correct c (i + 1) delta
+  )
+  | _ _ _ -> ()
+
+// Reconstruct half precision fields, signed bytes and packed phase nibbles.
+let {pub} half : u32 -> f32 :=
+  | h when h ≥ 32768 -> 0.0 - magnitude (h - 32768)
+  | h -> magnitude h
+
+let magnitude : u32 -> f32 :=
+  | h when h < 1024 -> math_cast h / 16777216.0
+  | h -> bits.f32 ((h + 114688) << 13)
+
+let signed : u32 -> f32 :=
+  | b when b ≥ 128 -> math_cast b - 256.0
+  | b -> math_cast b + 0.0
+
+let {pub} unpack :
+  slice u32 -> mut (slice f32) -> f32 -> u32 -> u32 -> () / state, diverge :=
+  | x y scale mode i when i < slice.len y -> (
+    let b := get x i;
+    let pair := get x (i >> 1);
+    let v := match mode with
+      | 1 -> math_expf (signed b * 0.038)
+      | 2 -> (math_cast ((pair >> ((i & 1) * 4)) & 15) - 8.0) * scale
+      | _ -> signed b * scale;
+    y[i] := v;
+    unpack x y scale mode (i + 1)
+  )
+  | _ _ _ _ _ -> ()
+
+let {pub} tensor :
+  slice u32 -> slice f32 -> mut (slice f32) -> u32 -> u32 -> () / state, diverge :=
+  | x scales y stride i when i < slice.len y ∧ 0 < slice.len scales ∧ stride > 0 -> (
+    let col := div i stride;
+    let n := slice.len scales;
+    let j := col - div col n * n;
+    let v := (math_cast (get x i) - 15.0) * factor scales j;
+    y[i] := v;
+    tensor x scales y stride (i + 1)
+  )
+  | _ _ _ _ _ -> ()
+
+let factor : slice f32 -> u32 -> f32 :=
+  | x i when i < slice.len x -> x[i]
+  | _ _ -> 0.0
+
+// A reading borrows a prefix from its predecessor in the same tier.
+// The suffix is zero-terminated. Return both cursors to the caller.
+let {pub} reading :
+  slice u32 -> slice u32 -> mut (slice u32) -> u32 -> u32 -> u32 ->
+  (u32, u32) / state, diverge :=
+  | prev tail y prefix pos i when i < prefix ∧ i < slice.len prev ∧ i < slice.len y -> (
+    y[i] := prev[i];
+    reading prev tail y prefix pos (i + 1)
+  )
+  | prev tail y prefix pos i when i < slice.len y ∧ get tail pos > 0 -> (
+    y[i] := kana (get tail pos);
+    reading prev tail y prefix (pos + 1) (i + 1)
+  )
+  | _ _ _ _ pos i -> (pos + 1, i)
+
+let kana : u32 -> u32 :=
+  | 91 -> 12540
+  | i -> 12448 + i
+
+let {pub} scatter :
+  slice u32 -> slice u32 -> mut (slice u32) -> u32 -> u32 -> u32 -> u32 ->
+  u32 / state, diverge :=
+  | tiers ids out t base i j when i < slice.len out ∧ (get tiers i = t) -> (
+    out[i] := base + get ids j;
+    scatter tiers ids out t base (i + 1) (j + 1)
+  )
+  | tiers ids out t base i j when i < slice.len out ->
+    scatter tiers ids out t base (i + 1) j
+  | _ _ _ _ _ _ j -> j
+
+// A5V2 stores the DC offset separately from its quantized coefficients.
+let {pub} mean : u32 -> f32 -> f32 -> f32 -> f32 :=
+  | 0 x dc _ -> x * 3.0 + dc
+  | 20 x _ dc -> x * 2.5 + dc
+  | k x _ _ when k < 20 -> x * (1.5 / (1.0 + 0.25 * math_cast k))
+  | k x _ _ -> x * (1.2 / (1.0 + 0.28 * math_cast (k - 20)))
+
+let {pub} fold :
+  slice f32 -> slice f32 -> mut (slice f32) -> u32 -> () / state, diverge :=
+  | a b y i when i < slice.len y -> (
+    let row := div i 16 * 4;
+    let col := i & 15;
+    let x := factor a row * factor b col;
+    let p := x + factor a (row + 1) * factor b (col + 16);
+    let q := p + factor a (row + 2) * factor b (col + 32);
+    y[i] := q + factor a (row + 3) * factor b (col + 48);
+    fold a b y (i + 1)
+  )
+  | _ _ _ _ -> ()

@@ -24,21 +24,36 @@ table('digits', [
 ]);
 function update() {
   const selected = [$('voice').value, $('reading').value].filter(Boolean);
-  const original = selected.reduce((sum, k) => sum + sizes['models/' + k], 0);
-  const model = selected.reduce((sum, k) => sum + sizes['models/' + k + '.gz'], 0);
-  const host = sizes['frontend.mjs'] + sizes['inference.mjs'] + sizes['vocoder.mjs'];
-  const lyr = sizes['voice.wasm'] + sizes['reading.wasm'];
+  const model = selected.reduce((sum, k) => sum + sizes['models/' + k], 0);
+  const host =
+    sizes['frontend.mjs'] +
+    sizes['inference.mjs'] +
+    sizes['vocoder.mjs'] +
+    sizes['models.mjs'];
+  const lyr =
+    sizes['voice.wasm'] +
+    sizes['reading.wasm'] +
+    sizes['codec.wasm'] +
+    sizes['prior.wasm'];
   table('speech', [
     ['元の C++（ヘッダー込み）', sizes.originalCpp],
     ['元の Wasm（音声＋読み）', sizes.originalWasm],
     ['Lyren 音声ソース', sizes['voice.lyr'], 'voice.lyr'],
     ['Lyren 読みソース', sizes['reading.lyr'], 'reading.lyr'],
+    ['Lyren 復号ソース', sizes['codec.lyr'], 'codec.lyr'],
+    ['Lyren 特徴量生成ソース', sizes['prior.lyr'], 'prior.lyr'],
+    ['モデル復号 Wasm', sizes['codec.wasm']],
+    ['特徴量生成 Wasm', sizes['prior.wasm']],
     ['音声 Wasm', sizes['voice.wasm']],
     ['読み Wasm', sizes['reading.wasm']],
     ['Lyren Wasm 合計', lyr],
     ['音声合成用 JS', host],
-    ['元のモデル', original],
-    ['配信モデル（gzip）', model],
+    ...selected.map((name, i) => [
+      i ? '読み辞書' : '音声モデル',
+      sizes['models/' + name],
+      'models/' + name,
+    ]),
+    ['配信モデル合計（原版）', model],
     ['Wasm ＋ 配信モデル', lyr + model],
   ]);
 }

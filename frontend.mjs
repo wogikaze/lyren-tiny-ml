@@ -85,29 +85,6 @@ function number(str) {
   return text + (frac ? 'テン' + [...frac].map((i) => digits[i]).join('') : '');
 }
 
-function pairs(s) {
-  const a = s.trim().split(/\s+/).map(Number),
-    m = new Map();
-  for (let i = 0; i < a.length; i += 2) m.set(a[i], a[i + 1]);
-  return m;
-}
-export function lexicon(data) {
-  const [entries, two, many, accents] = new TextDecoder().decode(data).split('\n!\n');
-  const dict = new Map();
-  for (const line of entries.split('\n')) {
-    const [k, ...r] = line.split(' ');
-    dict.set(
-      +k,
-      r.map((s) => [...s].map((c) => String.fromCodePoint(cp(c) + 0x3080)).join('')),
-    );
-  }
-  return {
-    dict,
-    two: new Set(two.trim().split(' ').map(Number)),
-    many: pairs(many),
-    accents: pairs(accents),
-  };
-}
 export function convert(e, m, text) {
   const s = text
     .normalize('NFKC')

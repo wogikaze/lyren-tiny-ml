@@ -2,31 +2,18 @@
 const f = Math.fround;
 const slice = (x) => [x.byteOffset, x.length];
 const row = (x, i, d) => x.subarray(i * d, (i + 1) * d);
-export function infer(e, r, bytes, { ids, pit }) {
+export function infer(e, r, { config, tensors }, { ids, pit }) {
   let ptr = 65536;
   function alloc(n) {
     const a = new Float32Array(e.memory.buffer, ptr, n);
     ptr += 4 * n;
     return a.fill(0);
   }
-  let offset = 0;
-  function line() {
-    const end = bytes.indexOf(10, offset);
-    if (end < 0) throw Error('Model header');
-    const s = new TextDecoder().decode(bytes.subarray(offset, end));
-    offset = end + 1;
-    return s.split(' ');
-  }
-  const [sep, D, eh, dh, el, dl, ek, dk, rank, ch, cn, phases] = line().map(Number);
+  const [sep, D, eh, dh, el, dl, ek, dk, rank, ch, cn, phases] = config;
   const m = {};
-  while (offset < bytes.length) {
-    const [key, len] = line(),
-      n = Number(len);
-    m[key] = alloc(n);
-    new Uint8Array(e.memory.buffer, m[key].byteOffset, n * 4).set(
-      bytes.subarray(offset, offset + 4 * n),
-    );
-    offset += 4 * n;
+  for (const [key, values] of Object.entries(tensors)) {
+    m[key] = alloc(values.length);
+    m[key].set(values);
   }
   const L = ids.length,
     nl = el + dl,

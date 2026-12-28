@@ -4,6 +4,7 @@ for (const file of [
   ...readdirSync('.').filter((x) => /\.(lyr|wasm)$/.test(x)),
   'engines.mjs',
   'frontend.mjs',
+  'models.mjs',
   'inference.mjs',
   'vocoder.mjs',
   ...readdirSync('models').map((x) => 'models/' + x),

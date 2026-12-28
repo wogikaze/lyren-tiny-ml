@@ -1,0 +1,355 @@
+// Runtime features for awa-tts. The scalar imports are bound in link.mjs.
+let {pub} math_exp : f64 -> f64 :=
+  | x -> x
+
+let {pub} math_cos : f64 -> f64 :=
+  | x -> x
+
+let {pub} math_log : f64 -> f64 :=
+  | x -> x
+
+let {pub} math_real : u32 -> f64 :=
+  | _ -> 0.0
+
+let {pub} math_root : f32 -> f32 :=
+  | x -> x
+
+let {pub} math_narrow : f64 -> f32 :=
+  | _ -> 0.0
+
+let read : slice f32 -> u32 -> f32 :=
+  | x i when i < slice.len x -> x[i]
+  | _ _ -> 0.0
+
+// The first 33 durations are shared. Unvoiced vowels, palatalized
+// consonants and labialized consonants add one of three learned deltas.
+let duration : u32 -> (u32, u32) :=
+  | 0 -> (2, 36)
+  | i when i ≤ 3 -> (i - 1, 36)
+  | i when i ≤ 12 -> (i - 2, 36)
+  | i when i ≤ 17 -> (i - 7, 33)
+  | i when i ≤ 39 -> (i - 7, 36)
+  | 40 -> (11, 34)
+  | 41 -> (12, 34)
+  | i when i ≤ 45 -> (i - 24, 34)
+  | 46 -> (17, 34)
+  | 47 -> (23, 34)
+  | 48 -> (25, 34)
+  | 49 -> (15, 34)
+  | 50 -> (16, 34)
+  | 51 -> (11, 35)
+  | 52 -> (12, 35)
+  | _ -> (0, 0)
+
+let {pub} durations : slice f32 -> mut (slice f32) -> u32 -> () / state, diverge :=
+  | x y i when i < slice.len y -> (
+    let (base, delta) := duration i;
+    y[i] := read x base + read x delta;
+    durations x y (i + 1)
+  )
+  | _ _ _ -> ()
+
+// Voicing, manner, place and palatalization in phoneme ID order.
+let consonant : u32 -> (f32, u32, u32, f32) :=
+  | 18 -> (0.0, 15, 22, 0.0)
+  | 19 -> (1.0, 15, 22, 0.0)
+  | 20 -> (0.0, 16, 21, 0.0)
+  | 21 -> (1.0, 16, 21, 0.0)
+  | 22 -> (0.0, 15, 21, 0.0)
+  | 23 -> (1.0, 15, 21, 0.0)
+  | 24 -> (1.0, 18, 21, 0.0)
+  | 25 -> (0.0, 16, 0, 0.0)
+  | 26 -> (1.0, 15, 20, 0.0)
+  | 27 -> (0.0, 15, 20, 0.0)
+  | 28 -> (1.0, 18, 20, 0.0)
+  | 29 -> (1.0, 19, 22, 1.0)
+  | 30 -> (1.0, 19, 21, 0.0)
+  | 31 -> (1.0, 19, 20, 0.5)
+  | 32 -> (0.0, 16, 20, 0.0)
+  | 33 -> (1.0, 17, 22, 1.0)
+  | 34 -> (1.0, 16, 20, 0.0)
+  | 37 -> (0.0, 16, 22, 1.0)
+  | 38 -> (0.0, 17, 22, 1.0)
+  | 39 -> (0.0, 17, 21, 0.0)
+  | 40 -> (0.0, 15, 22, 1.0)
+  | 41 -> (1.0, 15, 22, 1.0)
+  | 42 -> (0.0, 16, 22, 1.0)
+  | 43 -> (1.0, 15, 20, 1.0)
+  | 44 -> (0.0, 15, 20, 1.0)
+  | 45 -> (1.0, 18, 20, 1.0)
+  | 46 -> (1.0, 18, 21, 1.0)
+  | 47 -> (1.0, 19, 21, 1.0)
+  | 48 -> (0.0, 16, 20, 1.0)
+  | 49 -> (0.0, 15, 21, 1.0)
+  | 50 -> (1.0, 15, 21, 1.0)
+  | 51 -> (0.0, 15, 22, 0.5)
+  | 52 -> (1.0, 15, 22, 0.5)
+  | _ -> (0.0, 24, 24, 0.0)
+
+let vowel : u32 -> u32 -> f32 :=
+  | 0 9 -> 1.0
+  | 1 8 -> 1.0
+  | 1 10 -> 1.0
+  | 2 8 -> 1.0
+  | 2 11 -> 1.0
+  | 2 12 -> 0.7
+  | 3 9 -> 0.3
+  | 3 10 -> 1.0
+  | 4 9 -> 0.3
+  | 4 11 -> 1.0
+  | 4 12 -> 1.0
+  | _ _ -> 0.0
+
+let feature : u32 -> u32 -> f32 :=
+  | i 0 when i ≤ 4 -> 1.0
+  | i j when i ≤ 3 ∧ (i = j) -> 1.0
+  | i 3 when 5 ≤ i ∧ i ≤ 7 -> 1.0
+  | 6 4 -> 1.0
+  | 7 5 -> 1.0
+  | i _ when i < 8 -> 0.0
+  | i 6 when i < 18 -> 1.0
+  | i 14 when i < 13 -> 1.0
+  | i j when i < 13 -> vowel (i - 8) j
+  | i 7 when i < 18 -> 1.0
+  | i j when i < 18 -> vowel (i - 13) j
+  | i 13 when i ≤ 52 -> 1.0
+  | 35 14 -> 1.0
+  | 35 18 -> 1.0
+  | 35 22 -> 0.5
+  | 35 23 -> -1.0
+  | 36 15 -> 1.0
+  | 36 23 -> -0.5
+  | i j -> (
+    let (v, manner, place, pal) := consonant i;
+    match j with
+      | 14 -> v
+      | 23 -> pal
+      | k when k = manner -> 1.0
+      | k when k > 0 ∧ (k = place) -> 1.0
+      | _ -> 0.0
+  )
+
+let {pub} articulation :
+  mut (slice f32) -> u32 -> u32 -> f32 -> () / state, diverge :=
+  | y i j s when j < slice.len y -> (
+    let x := feature i j;
+    y[j] := x;
+    articulation y i (j + 1) (s + x * x)
+  )
+  | y _ _ s when s > 0.0 -> normalize y 0 (math_root s)
+  | _ _ _ _ -> ()
+
+let normalize : mut (slice f32) -> u32 -> f32 -> () / state, diverge :=
+  | y j n when j < slice.len y -> (
+    let value := y[j] / n;
+    y[j] := value;
+    normalize y (j + 1) n
+  )
+  | _ _ _ -> ()
+
+// A5V2 generates separate harmonic and noise envelopes on uniform mel grids.
+let mel : f64 -> f64 :=
+  | hz -> math_log (1.0 + hz / 700.0) / math_log (1.0 + (f64 12000.0) / 700.0)
+
+let bump : f64 -> f64 -> f64 -> f64 -> f64 :=
+  | x center width amp -> (
+    let d := (x - mel center) / width;
+    amp * math_exp ((-0.5) * d * d)
+  )
+
+let formants : u32 -> (f64, f64, f64) :=
+  | 0 -> (820.0, 1400.0, 2850.0)
+  | 1 -> (320.0, 2550.0, 3300.0)
+  | 2 -> (370.0, 1450.0, 2650.0)
+  | 3 -> (540.0, 2150.0, 2950.0)
+  | _ -> (520.0, 980.0, 2750.0)
+
+let fricative : u32 -> f64 :=
+  | 20 -> 6800.0
+  | 39 -> 6200.0
+  | 37 -> 3800.0
+  | 38 -> 4000.0
+  | 25 -> 2200.0
+  | 42 -> 3200.0
+  | 32 -> 2600.0
+  | 48 -> 3000.0
+  | _ -> 0.0
+
+let burst : u32 -> f64 :=
+  | 18 -> 2600.0
+  | 40 -> 2600.0
+  | 51 -> 2600.0
+  | 22 -> 4200.0
+  | 49 -> 4200.0
+  | _ -> 1500.0
+
+let voiced_center : u32 -> f64 :=
+  | 21 -> 5200.0
+  | 33 -> 3600.0
+  | _ -> 2200.0
+
+let envelope : u32 -> u32 -> f64 -> f64 -> f64 :=
+  | i 0 _ _ when i < 8 -> -5.5
+  | i _ _ _ when i < 8 -> -4.5
+  | 36 0 _ _ -> -5.5
+  | 36 _ _ _ -> -4.5
+  | i 0 t x when i < 13 -> (
+    let (a, b, c) := formants (i - 8);
+    let first := 1.6 - 3.6 * t + bump x a 0.065 2.2;
+    first + bump x b 0.075 1.7 + bump x c 0.08 0.9
+  )
+  | i _ t x when i < 13 -> (
+    let (_, b, _) := formants (i - 8);
+    (-1.8) + 0.8 * t + bump x b 0.12 0.7
+  )
+  | i 0 _ _ when i < 18 -> -4.0
+  | i _ t x when i < 18 -> (
+    let (_, b, c) := formants (i - 13);
+    (-1.2) + 1.2 * t + bump x b 0.12 1.4 + bump x c 0.12 1.0
+  )
+  | i _ _ _ when i > 52 -> 0.0
+  | i 0 _ _ when fricative i > 0.0 -> -4.6
+  | i _ t x when fricative i > 0.0 -> t - 1.0 + bump x (fricative i) 0.15 2.8
+  | 35 band t x -> nasal band t x
+  | i band t x -> (
+    let (v, manner, _, _) := consonant i;
+    match (manner, band) with
+      | (18, _) -> nasal band t x
+      | (19, 0) -> 0.8 - 3.8 * t + bump x 420.0 0.09 1.5 + bump x 1650.0 0.11 1.1
+      | (19, _) -> 0.3 * t - 2.2
+      | (_, 0) when v > 0.0 -> (-0.8) - 4.2 * t + bump x 280.0 0.09 1.6
+      | (_, _) when v > 0.0 -> (-1.6) + bump x (voiced_center i) 0.14 1.8
+      | (_, 0) -> -4.2
+      | _ -> (-1.4) + bump x (burst i) 0.16 1.8
+  )
+
+let nasal : u32 -> f64 -> f64 -> f64 :=
+  | 0 t x -> 1.0 - 4.8 * t + bump x 300.0 0.08 2.2 + bump x 1200.0 0.10 0.8
+  | _ t _ -> (-2.8) - 0.5 * t
+
+let {pub} spectra : mut (slice f64) -> u32 -> u32 -> u32 -> () / state, diverge :=
+  | y band width i when i < slice.len y ∧ width > 1 -> (
+    let id := div i width;
+    let m := math_real (i - id * width);
+    let den := math_real (width - 1);
+    let top := math_log (1.0 + (f64 12000.0) / 700.0);
+    let hz := 700.0 * (math_exp (top * m / den) - 1.0);
+    y[i] := envelope id band (m / den) (mel hz);
+    spectra y band width (i + 1)
+  )
+  | _ _ _ _ -> ()
+
+// B is the cosine basis with k rows and width samples. Solve
+// (B B^T) P = B by Gauss-Jordan elimination on [B B^T | I].
+let at : slice f64 -> u32 -> f64 :=
+  | a i when i < slice.len a -> a[i]
+  | _ _ -> 0.0
+
+let {pub} basis : mut (slice f64) -> u32 -> u32 -> () / state, diverge :=
+  | b width i when i < slice.len b ∧ width > 1 -> (
+    let k := div i width;
+    let t := math_real (i - k * width) / math_real (width - 1);
+    b[i] := math_cos (math_real k * (t * 3.141592653589793));
+    basis b width (i + 1)
+  )
+  | _ _ _ -> ()
+
+let dot :
+  slice f64 -> slice f64 -> u32 -> u32 -> u32 -> u32 -> f64 -> f64 / diverge :=
+  | x y i j stride n s when n > 0 -> (
+    let next := s + at x i * at y j;
+    dot x y (i + 1) (j + stride) stride (n - 1) next
+  )
+  | _ _ _ _ _ _ s -> s
+
+let {pub} gram :
+  slice f64 -> mut (slice f64) -> u32 -> u32 -> u32 -> () / state, diverge :=
+  | b a width k i when i < slice.len a ∧ k > 0 -> (
+    let r := div (i >> 1) k;
+    let c := i - 2 * r * k;
+    let v := match c with
+      | j when j < k -> dot b b (r * width) (j * width) 1 width 0.0
+      | j when j = k + r -> 1.0
+      | _ -> 0.0;
+    a[i] := v;
+    gram b a width k (i + 1)
+  )
+  | _ _ _ _ _ -> ()
+
+// Each pivot row has a positive pivot for the two full-rank bases.
+let {pub} inverse :
+  mut (slice f64) -> u32 -> u32 -> () / state, diverge :=
+  | a k i when i < k -> (
+    let pivot := 2 * k * i;
+    let d := lookup a (pivot + i);
+    scale a pivot (2 * k) d;
+    eliminate a k i 0;
+    inverse a k (i + 1)
+  )
+  | _ _ _ -> ()
+
+let lookup : mut (slice f64) -> u32 -> f64 :=
+  | a i when i < slice.len a -> a[i]
+  | _ _ -> 0.0
+
+let scale : mut (slice f64) -> u32 -> u32 -> f64 -> () / state, diverge :=
+  | a j left d when left > 0 ∧ j < slice.len a -> (
+    let v := a[j] / d;
+    a[j] := v;
+    scale a (j + 1) (left - 1) d
+  )
+  | _ _ _ _ -> ()
+
+let eliminate : mut (slice f64) -> u32 -> u32 -> u32 -> () / state, diverge :=
+  | a k i r when r = i -> eliminate a k i (r + 1)
+  | a k i r when r < k -> (
+    let dst := 2 * k * r;
+    let factor := lookup a (dst + i);
+    subtract a dst (2 * k * i) (2 * k) factor;
+    eliminate a k i (r + 1)
+  )
+  | _ _ _ _ -> ()
+
+let subtract :
+  mut (slice f64) -> u32 -> u32 -> u32 -> f64 -> () / state, diverge :=
+  | a i j n f when n > 0 ∧ i < slice.len a ∧ j < slice.len a -> (
+    let v := a[i] - f * a[j];
+    a[i] := v;
+    subtract a (i + 1) (j + 1) (n - 1) f
+  )
+  | _ _ _ _ _ -> ()
+
+let {pub} projection :
+  slice f64 -> slice f64 -> mut (slice f64) -> u32 -> u32 -> u32 ->
+  () / state, diverge :=
+  | a b p k width i when i < slice.len p ∧ width > 0 -> (
+    let r := div i width;
+    let j := i - r * width;
+    p[i] := dot a b (2 * k * r + k) j width k 0.0;
+    projection a b p k width (i + 1)
+  )
+  | _ _ _ _ _ _ -> ()
+
+// The mean is accumulated in f64, but subtracted after rounding to f32.
+let {pub} column :
+  slice f64 -> slice f64 -> mut (slice f32) -> u32 -> u32 -> u32 -> u32 -> f64 ->
+  () / state, diverge :=
+  | x p y k width j i sum when i < 56 ∧ i * k + j < slice.len y -> (
+    let v := dot x p (i * width) (j * width) 1 width 0.0;
+    let dst := i * k + j;
+    store y dst (math_narrow v);
+    column x p y k width j (i + 1) (sum + v)
+  )
+  | _ _ y k _ j _ sum -> center y k j (math_narrow (sum / 56.0))
+
+let store : mut (slice f32) -> u32 -> f32 -> () / state :=
+  | y i v when i < slice.len y -> (y[i] := v; ())
+  | _ _ _ -> ()
+
+let center : mut (slice f32) -> u32 -> u32 -> f32 -> () / state, diverge :=
+  | y k i mean when i < slice.len y ∧ k > 0 -> (
+    let v := y[i] - mean;
+    y[i] := v;
+    center y k (i + k) mean
+  )
+  | _ _ _ _ -> ()

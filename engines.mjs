@@ -86,12 +86,14 @@ export function classifier(e, source) {
   };
 }
 
-import { lexicon, convert, phones } from './frontend.mjs';
+import { decodeModel } from './models.mjs';
+import { convert, phones } from './frontend.mjs';
 import { infer } from './inference.mjs';
 import { vocode } from './vocoder.mjs';
 
 export async function speech(load) {
   const math = Object.assign(Object.create(Math), {
+    narrow: Math.fround,
     widen: Number,
     double: Number,
     cast: Number,
@@ -103,16 +105,14 @@ export async function speech(load) {
     return (await WebAssembly.instantiate(await load(name + '.wasm'), { math }))
       .instance.exports;
   }
-  const [e, r] = await Promise.all([module('voice'), module('reading')]);
+  const [e, r, codec, prior] = await Promise.all(
+    ['voice', 'reading', 'codec', 'prior'].map(module),
+  );
   const models = new Map();
   async function model(name) {
     if (!models.has(name)) {
-      const data = await load('models/' + name + '.gz');
-      const stream = new Blob([data])
-        .stream()
-        .pipeThrough(new DecompressionStream('gzip'));
-      const bytes = new Uint8Array(await new Response(stream).arrayBuffer());
-      models.set(name, name.endsWith('.ag2u') ? lexicon(bytes) : bytes);
+      const raw = await load('models/' + name);
+      models.set(name, await decodeModel(codec, prior, name, raw));
     }
     return models.get(name);
   }

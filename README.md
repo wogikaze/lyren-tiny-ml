@@ -3,7 +3,7 @@
 [Open the demos](https://wogikaze.github.io/lyren-tiny-ml/)
 
 Two inference pipelines using Lyren full-dialect WebAssembly and JavaScript
-in browser workers. All three Wasm modules are compiled from the checked-in
+in browser workers. All five Wasm modules are compiled from the checked-in
 Lyren files. The build and the browser require no C++ runtime or compiler.
 
 * [Philleo-993](https://github.com/jphilleo/mnist-golf-1000/tree/b0f1844cb754f9d545d58212ddb498da7beac420)
@@ -25,23 +25,30 @@ Lyren files. The build and the browser require no C++ runtime or compiler.
 
 ## Data
 
-The original four compressed awa model files are retained for comparison.
-The browser loads the corresponding .gz parameter snapshots. They contain
-data only. They are larger because the upstream model loaders were used
-once offline to expand the parameters, including derived tables. Rebuilding
-the Wasm does not regenerate these snapshots.
+The worker requests the selected files directly from models/. They are
+byte-identical to web/models/ at the awa-tts revision linked above.
 
-* Voice data starts with the twelve decimal ArchCfg fields in declaration
-  order, separated by spaces, followed by a newline. Each tensor is a name
-  and element count separated by a space, a newline, then little-endian
-  Float32 values in row-major order. bd and art are the expanded base durations
-  and articulatory features. Other tensors are the named loaded Model fields
-  with bias standing for f0_bias.
-* Reading data has four sections separated by a line containing !. Each
-  dictionary line is a decimal code point and space-separated readings
-  encoded by subtracting 0x3080 from each katakana code point. Next come
-  the two-candidate override keys, multiple-candidate key/value pairs and
-  accent key/value pairs, all decimal.
+| File | Bytes |
+| --- | ---: |
+| awa-voice-754b.a5v2 | 754 |
+| awa-voice-2kb.k2fn | 2,016 |
+| awa-g2p-5kb.ag2u | 5,619 |
+| awa-g2p.ag2u | 6,377 |
+
+* models.mjs verifies each file against its pinned SHA-256, reads the layout
+  and passes slices to Wasm. Only these four revisions are supported. Use
+  HTTPS or localhost for the Web Crypto API. The worker caches decoded data
+  in memory across utterances and skips the dictionary for kana input.
+* codec.lyr implements MSB-first Rice decoding, cumulative frequency tables,
+  30-bit arithmetic decoding, prefix reconstruction, reading indices,
+  half-precision conversion, dequantization and the A5V2 projection fold.
+* prior.lyr expands the base durations and articulatory features. For A5V2
+  it generates harmonic and noise envelopes and projects them onto cosine
+  bases by Gauss-Jordan elimination. No expanded models are stored.
+* model_test.mjs checks all decoded data against the upstream loader outputs.
+  Voice digests cover active Float32 tensor values in sorted tensor name
+  order, without unused array padding. Dictionary digests cover the JSON
+  arrays of entries, binary overrides, multiple-choice overrides and accents.
 * reference.json records nine upstream browser Wasm outputs under Node 25
   with their reading, sample count and SHA-256 of mono 24 kHz Float32 PCM.
   Math-library differences across engines can affect exact sample hashes.
@@ -63,7 +70,7 @@ export ROOT="$PWD"
 In this repository run the following commands in the same shell.
 
 ```bash
-bash build.sh digit reading voice
+bash build.sh
 node test.mjs
 python3 -m http.server 8000 --bind 127.0.0.1
 ```

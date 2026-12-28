@@ -28,14 +28,14 @@
 <p>文章を入力して、モデルごとの声を聴き比べられます。</p>
 <textarea id="phrase" maxlength="80" aria-label="読み上げる文章">今日はいい天気ですね。</textarea>
 <div class="controls">
-<label>音声<select id="voice"><option value="awa-voice-2kb.k2fn">標準</option><option value="awa-voice-754b.a5v2">軽量</option></select></label>
+<label>音声<select id="voice"><option value="awa-voice-2kb.k2fn">標準 · 2,016 B</option><option value="awa-voice-754b.a5v2">軽量 · 754 B</option></select></label>
 <label>読み変換<select id="reading"><option value="awa-g2p-5kb.ag2u">1,050 字</option><option value="awa-g2p.ag2u">1,200 字</option><option value="">かな入力</option></select></label>
 </div>
 <button id="say">▶　合成して再生</button>
 <p id="kana" role="status">24 kHz · モノラル</p>
 <hr>
 <a href="https://sizumita.github.io/awa-tts/">awa-tts ↗</a>
-<p>読み候補・アクセントの選択、畳み込み、行列積、FFT、音源生成を Lyren に移植。文字列処理と各処理の呼び出しには JavaScript を使います。モデルは展開した数値や辞書を gzip で再圧縮して配信します。</p>
+<p>読み候補・アクセントの選択、畳み込み、行列積、FFT、音源生成を Lyren に移植。文字列処理と各処理の呼び出しには JavaScript を使います。元の音声モデルと読み辞書をそのまま読み込み、Lyren 製の Wasm が端末内で重みを復元し、調音特徴量やスペクトルを生成します。</p>
 <dl id="speech"></dl>
 </section>
 </div>

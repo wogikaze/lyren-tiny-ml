@@ -1,3 +1,4 @@
+import './model_test.mjs';
 import { readFileSync as read } from 'node:fs';
 import assert from 'node:assert/strict';
 import { gunzipSync } from 'node:zlib';
@@ -18,7 +19,11 @@ if (process.argv[2]) {
     assert.equal(scores.indexOf(Math.max(...scores)), label);
   }
 }
-const say = await speech(read);
+const requests = new Set();
+const say = await speech((path) => {
+  requests.add(path);
+  return read(path);
+});
 await assert.rejects(say('  '));
 for (const [voice, n] of [
   ['awa-voice-2kb.k2fn', 41472],
@@ -31,13 +36,15 @@ for (const [voice, n] of [
   assert.ok(pcm.some((x) => Math.abs(x) > 0.1));
 }
 
-for (const name of ['digit', 'voice', 'reading']) {
+for (const name of ['digit', 'voice', 'reading', 'codec', 'prior']) {
   const module = new WebAssembly.Module(read(name + '.wasm'));
   for (const imp of WebAssembly.Module.imports(module)) {
     assert.equal(imp.kind, 'function');
     assert.equal(imp.module, 'math');
     assert.ok(
       [
+        'round',
+        'narrow',
         'sin',
         'cos',
         'exp',
@@ -67,4 +74,19 @@ for (const [i, [text, reading, n, hash]] of JSON.parse(
   assert.equal(pcm.length, n);
   assert.equal(createHash('sha256').update(pcm).digest('hex'), hash);
 }
+const files = [
+  'awa-g2p-5kb.ag2u',
+  'awa-g2p.ag2u',
+  'awa-voice-754b.a5v2',
+  'awa-voice-2kb.k2fn',
+];
+assert.deepEqual(
+  [...requests].filter((x) => x.startsWith('models/')).sort(),
+  files.map((x) => 'models/' + x).sort(),
+);
+const bad = await speech((path) =>
+  path.startsWith('models/') ? read(path).subarray(1) : read(path),
+);
+await assert.rejects(bad('テスト', files[2], ''), /モデル/);
+await assert.rejects(bad('日本', files[3], files[0]), /モデル/);
 console.log('Passed');
