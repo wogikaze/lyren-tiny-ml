@@ -1,19 +1,20 @@
-// Give a module of next_coda its memory. A library ends its heap at a constant, four
-// pages behind its static data, and asks for no more than that. Move the end up to
+// Give a module of next_coda its memory. A library asks for the pages that it needs
+// itself, and its allocator ends the heap at the end of them. Move the end up to
 // pages less window. The window behind it belongs to the host.
-//   node link.mjs module.json pages window
+//   node link.mjs module.coda pages window
 import { readFileSync, writeFileSync } from 'node:fs';
 const [path, pages, window] = process.argv.slice(2);
-const module = JSON.parse(readFileSync(path));
-const end = module.memory * 65536;
+const lines = readFileSync(path, 'utf8').split('\n');
+const memory = lines.findIndex((line) => /^  memory \d+$/.test(line));
+if (memory < 0) throw Error('no memory in ' + path);
+const end = new RegExp(`\\b${lines[memory].split(' ').at(-1) * 65536}:i32\\b`, 'g');
+const to = `${(pages - window) * 65536}:i32`;
+// Other functions may hold the same number, as the slots of an arena.
+const from = lines.findIndex((line) => line.startsWith('  @rt_req_alloc('));
+const stop = lines.indexOf('  }', from);
 let moved = 0;
-for (const { blocks } of module.functions)
-  for (const { body } of blocks)
-    for (const step of body)
-      if (step[0] === 'const' && +step.at(-1) === end) {
-        step[step.length - 1] = (pages - window) * 65536;
-        moved++;
-      }
+for (let i = from; 0 <= from && i < stop; i++)
+  lines[i] = lines[i].replace(end, () => (moved++, to));
 if (!moved) throw Error('no end of a heap in ' + path);
-module.memory = +pages;
-writeFileSync(path, JSON.stringify(module));
+lines[memory] = `  memory ${pages}`;
+writeFileSync(path, lines.join('\n'));

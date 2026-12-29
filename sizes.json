@@ -1,9 +1,9 @@
 {
   "originalCpp": 111293,
   "originalWasm": 51960,
-  "digit.wasm": 7740,
-  "reading.wasm": 32874,
-  "voice.wasm": 47383,
+  "digit.wasm": 8607,
+  "reading.wasm": 29899,
+  "voice.wasm": 39660,
   "src/acoustic.lyr": 21046,
   "src/codec.lyr": 8382,
   "src/dictionary.lyr": 7249,

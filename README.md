@@ -69,12 +69,12 @@ byte-identical to web/models/ at the awa-tts revision linked above.
 
 Use Linux x86-64, WABT and Node 22 or newer.
 In a trusted [Lyren checkout](https://github.com/ubugeeei-prod/lyren) at revision
-f41582f29 or later run these commands. The modules here come from that revision.
+836459ad9 or later run these commands. The modules here come from that revision.
 LYREN.md lists what the port ran into.
 
 ```bash
 ./x boot
-for tool in optimize compile convert; do
+for tool in coda_dis coda_asm compile; do
   "$(cat .work/boot-path)" build "//coda/graph:$tool" --profile release
 done
 export ROOT="$PWD"
@@ -91,9 +91,10 @@ python3 -m http.server 8000 --bind 127.0.0.1
 bundle.mjs joins the modules with the parts of Lyren's standard library that
 they use. The full-dialect parser, checker, settlement and next_coda library
 filters compile this unit, and Coda optimizes it and emits core Wasm. link.mjs
-moves the end of the heap, which next_coda puts four pages behind the static
-data, and keeps the pages behind it for the arrays that JavaScript passes. WABT
-validates each module. Use a current browser with tail calls and vectors in
+moves the end of the heap, which next_coda puts at the end of the pages that a
+library needs itself, and keeps the pages behind it for the arrays that JavaScript
+passes. It reads the text of a module, so coda_dis and coda_asm stand around it.
+WABT validates each module. Use a current browser with tail calls and vectors in
 Wasm. Pass t10k-images-idx3-ubyte.gz to test.mjs to also check the first ten
 official MNIST test images.
 

@@ -31,10 +31,12 @@ Since fdaf55741 the type `vector` is called `vec`, and src/ says so too.
 * A unit has 131,071 bytes, 32,768 tokens and 32,760 nodes. The speech engine is about
   2,000 nodes above that even without unused declarations, so it takes two modules.
   Units that call each other would remove the need for bundle.mjs as well.
-* The heap of a library ends at a constant four pages behind its static data, and
-  the memory has no room to grow. link.mjs moves the constant. An option for the pages
-  and a region for the host would do.
-* The JSON of next_coda ends at 256 KiB with `limit steps@0`, which does not say so.
+* The heap of a library ends at a constant, the end of the pages that the module asks
+  for, and the memory has no room to grow. link.mjs moves the constant. An option for
+  the pages and a region for the host would do.
+* Since 5bb539b8a a module has no JSON, so link.mjs changes its text between coda_dis
+  and coda_asm. The JSON of next_coda ended at 256 KiB with `limit steps@0`, which did
+  not say so.
 * An arena counts slots and never takes one back, so one at the top level runs out after
   some calls. Each call has to make its own.
 

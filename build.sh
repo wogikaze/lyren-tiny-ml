@@ -18,22 +18,22 @@ unit() {
   local name=$1 pages=$2 window=$3 root=src/$4.lyr files=() t="$tmp/$1"
   shift 4
   for file in "$@"; do files+=("src/$file.lyr"); done
-  node bundle.mjs "$root" "$std/num.lyr" "$std/num/shortest.lyr" "$std/num/f64.lyr" \
-    "${files[@]}" > "$t.unit"
+  node bundle.mjs "$root" "$std/num.lyr" "$std/num/shortest.lyr" "$std/num/exact_f64.lyr" \
+    "$std/num/lemire.lyr" "$std/num/f64.lyr" "${files[@]}" > "$t.unit"
   echo "$name: $(wc -c < "$t.unit") bytes of source"
   (printf I; cat "$t.unit") | "$tools/lsp_parse" > "$t.tree" || fail parse "$t.tree"
   (printf M; cat "$t.tree") | "$tools/lsp_check" > "$t.marks" || fail check "$t.marks"
   (printf C; cat "$t.marks" "$t.tree") | "$tools/lsp_settle" > "$t.result" ||
     fail settle "$t.result"
-  # The JSON of next_coda ends at 256 KiB, so take the binary form and convert it.
-  (printf 2; cat "$t.marks" "$t.tree") | "$tools/next_coda" > "$t.wire" ||
-    fail next_coda "$t.wire"
-  "$graph/convert" < "$t.wire" > "$t.json" || fail convert "$t.json"
-  node link.mjs "$t.json" "$pages" "$window"
+  cat "$t.marks" "$t.tree" | "$tools/next_coda" > "$t.cw" || fail next_coda "$t.cw"
+  # link.mjs changes the text of the module.
+  "$graph/coda_dis" < "$t.cw" > "$t.coda" || fail coda_dis "$t.coda"
+  node link.mjs "$t.coda" "$pages" "$window"
+  "$graph/coda_asm" < "$t.coda" > "$t.linked" || fail coda_asm "$t.linked"
   # All passes, also those that compute loops in lanes. A large module needs more than one
   # request, and the answer to the others is the next request.
-  (echo "all lanes"; cat "$t.json") > "$t.optimized"
-  while [[ $(head -c 5 "$t.optimized") == @("some "|"all l") ]]; do
+  (echo "all lanes"; cat "$t.linked") > "$t.optimized"
+  while [[ $(head -c 5 "$t.optimized" | tr -d '\0') == @("some "|"all l") ]]; do
     (printf 'wide '; cat "$t.optimized") > "$t.request"
     "$tools/optimize" < "$t.request" > "$t.optimized" || fail optimize "$t.optimized"
   done

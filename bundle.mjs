@@ -16,6 +16,24 @@ function words(text) {
   return found;
 }
 
+// A list of imports, as `let env.core.(arith.(bits), num.(u32))`, is one import for each
+// of its items.
+function items(part) {
+  const list = /^let ((?:\{pub\} )?env[\w.]*)\.\(([\s\S]*)\)$/.exec(part.join('\n'));
+  if (!list || !/[.(]/.test(list[2])) return [part];
+  const found = [''];
+  let depth = 0;
+  for (const c of list[2]) {
+    depth += (c === '(') - (c === ')');
+    if (c === ',' && !depth) found.push('');
+    else found[found.length - 1] += c;
+  }
+  return found
+    .map((item) => item.replace(/\s+/g, ' ').trim())
+    .filter(Boolean)
+    .map((item) => [`let ${list[1]}.${item}`]);
+}
+
 function declarations(path) {
   const lines = readFileSync(path, 'utf8').split('\n').filter((line) => !/^\s*(\/\/.*)?$/.test(line));
   const found = [];
@@ -23,7 +41,7 @@ function declarations(path) {
     if (line.startsWith('let ')) found.push([]);
     found.at(-1).push(line);
   }
-  return found.map((part) => {
+  return found.flatMap(items).map((part) => {
     const text = part.join('\n');
     const imported = /^let (?:\{pub\} )?(env[\w.]*?)(?:\.\(([^)]*)\))?$/.exec(text);
     if (text.startsWith('let env.module')) return { kind: 'name', text };
