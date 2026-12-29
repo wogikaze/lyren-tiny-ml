@@ -1,7 +1,7 @@
 const $ = (id) => document.getElementById(id);
 const bytes = (n) => n.toLocaleString('en-US') + ' B';
 const repo = 'https://github.com/wogikaze/lyren-tiny-ml/tree/main/';
-const sizes = await (await fetch('sizes.json')).json();
+const sizes = await (await fetch(new URL('sizes.json', import.meta.url))).json();
 function table(id, rows) {
   $(id).innerHTML = rows
     .map(
@@ -14,18 +14,18 @@ function table(id, rows) {
     )
     .join('');
 }
-$('js').textContent = bytes(sizes['engines.mjs']);
+$('js').textContent = bytes(sizes['web/engines.mjs']);
 table('digits', [
   ['元の Python ＋ 重み', sizes['models/model.py'], 'models/model.py'],
   ['元の gzip', sizes['models/model.py.gz'], 'models/model.py.gz'],
   ['Lyren ソース', sizes['src/digit.lyr'], 'src/digit.lyr'],
-  ['Lyren Wasm', sizes['digit.wasm']],
-  ['Wasm ＋ Python データ', sizes['digit.wasm'] + sizes['models/model.py']],
+  ['Lyren Wasm', sizes['wasm/digit.wasm']],
+  ['Wasm ＋ Python データ', sizes['wasm/digit.wasm'] + sizes['models/model.py']],
 ]);
 function update() {
   const selected = [$('voice').value, $('reading').value].filter(Boolean);
   const model = selected.reduce((sum, k) => sum + sizes['models/' + k], 0);
-  const lyr = sizes['voice.wasm'] + sizes['reading.wasm'];
+  const lyr = sizes['wasm/voice.wasm'] + sizes['wasm/reading.wasm'];
   const source = Object.keys(sizes)
     .filter((x) => x.startsWith('src/') && x !== 'src/digit.lyr')
     .reduce((sum, x) => sum + sizes[x], 0);
@@ -33,8 +33,8 @@ function update() {
     ['元の C++（ヘッダー込み）', sizes.originalCpp],
     ['元の Wasm（音声＋読み）', sizes.originalWasm],
     ['Lyren ソース', source, 'src'],
-    ['読み Wasm', sizes['reading.wasm']],
-    ['音声 Wasm', sizes['voice.wasm']],
+    ['読み Wasm', sizes['wasm/reading.wasm']],
+    ['音声 Wasm', sizes['wasm/voice.wasm']],
     ['Lyren Wasm 合計', lyr],
     ...selected.map((name, i) => [
       i ? '読み辞書' : '音声モデル',
@@ -52,7 +52,8 @@ $('voice').onchange = $('reading').onchange = () => {
 update();
 const pad = $('pad'),
   ctx = pad.getContext('2d', { willReadFrequently: true });
-const worker = () => new Worker('./worker.mjs', { type: 'module' });
+const worker = () =>
+  new Worker(new URL('worker.mjs', import.meta.url), { type: 'module' });
 const digit = worker(),
   tts = worker();
 let rev = 0,

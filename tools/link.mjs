@@ -1,7 +1,7 @@
 // Give a module of next_coda its memory. A library asks for the pages that it needs
 // itself, and its allocator ends the heap at the end of them. Move the end up to
 // pages less window. The window behind it belongs to the host.
-//   node link.mjs module.coda pages window
+//   node tools/link.mjs module.coda pages window
 import { readFileSync, writeFileSync } from 'node:fs';
 const [path, pages, window] = process.argv.slice(2);
 const lines = readFileSync(path, 'utf8').split('\n');

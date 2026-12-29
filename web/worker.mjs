@@ -1,10 +1,12 @@
 import { classifier, speech } from './engines.mjs';
+// A name is a path from the root of the repository, which is the root of the page.
+const root = new URL('../', import.meta.url);
 const cache = new Map();
 function load(name) {
   if (!cache.has(name))
     cache.set(
       name,
-      fetch(name).then(async (r) => {
+      fetch(new URL(name, root)).then(async (r) => {
         if (!r.ok) throw Error(name + ' ' + r.status);
         return new Uint8Array(await r.arrayBuffer());
       }),
@@ -15,7 +17,7 @@ let run, talk;
 const digits = () =>
   (run ??= (async () =>
     classifier(
-      (await WebAssembly.instantiate(await load('digit.wasm'))).instance.exports,
+      (await WebAssembly.instantiate(await load('wasm/digit.wasm'))).instance.exports,
       await load('models/model.py'),
     ))());
 // A browser compiles a function well only after it has run for a while. Run the

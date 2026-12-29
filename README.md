@@ -65,6 +65,21 @@ byte-identical to web/models/ at the awa-tts revision linked above.
   differ by less than 4e-12, since scalar.lyr does not round every sine as V8
   does. The modules use no math of the browser, so the hashes hold in all of them.
 
+## Layout
+
+| Path | Holds |
+| --- | --- |
+| index.html | the page, which GitHub Pages serves from the root of the repository |
+| web/ | app.mjs for the page, worker.mjs, engines.mjs, style.css and sizes.json |
+| wasm/ | the three built modules |
+| models/ | the original model files, as upstream publishes them |
+| src/ | the Lyren sources of all three modules |
+| tools/ | build.sh with bundle.mjs, link.mjs and sizes.mjs |
+| test/ | test.mjs and reference.json |
+
+The scripts find the other files from their own place, so they run from any directory.
+A path that the worker loads or that sizes.json names starts at the root.
+
 ## Build
 
 Use Linux x86-64, WABT and Node 22 or newer.
@@ -83,8 +98,8 @@ export ROOT="$PWD"
 In this repository run the following commands in the same shell.
 
 ```bash
-bash build.sh
-node test.mjs
+bash tools/build.sh
+node test/test.mjs
 python3 -m http.server 8000 --bind 127.0.0.1
 ```
 
@@ -100,6 +115,6 @@ official MNIST test images.
 
 sizes.mjs measures local files. The upstream awa baseline uses the byte lengths
 of both original .cpp files and the shared header counted once, and both
-original web/*.wasm files at the pinned revision. The page sums deployed
+web/*.wasm files of upstream at the pinned revision. The page sums deployed
 modules separately from the selected models. The model.py.gz file is for
 comparison only. Transfer compression, UI and worker overhead are excluded.

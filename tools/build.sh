@@ -1,10 +1,12 @@
 #!/bin/bash
-# usage: ROOT=<lyren checkout> bash build.sh [digit|reading|voice]...
+# usage: ROOT=<lyren checkout> bash tools/build.sh [digit|reading|voice]...
 set -euo pipefail
+ROOT=$(cd "$ROOT" && pwd)
 tools=$(dirname "$(cat "$ROOT/.work/boot-path")")/workspace-tools
-graph="${GRAPH:-$ROOT/.work/release/coda+graph}"
+graph=$(cd "${GRAPH:-$ROOT/.work/release/coda+graph}" && pwd)
 std="$ROOT/lyren/std/next"
 tmp=$(mktemp -d)
+cd "$(dirname "$0")/.."
 trap 'rm -rf "$tmp"' EXIT
 
 fail() {
@@ -18,7 +20,7 @@ unit() {
   local name=$1 pages=$2 window=$3 root=src/$4.lyr files=() t="$tmp/$1"
   shift 4
   for file in "$@"; do files+=("src/$file.lyr"); done
-  node bundle.mjs "$root" "$std/num.lyr" "$std/num/shortest.lyr" "$std/num/exact_f64.lyr" \
+  node tools/bundle.mjs "$root" "$std/num.lyr" "$std/num/shortest.lyr" "$std/num/exact_f64.lyr" \
     "$std/num/lemire.lyr" "$std/num/f64.lyr" "${files[@]}" > "$t.unit"
   echo "$name: $(wc -c < "$t.unit") bytes of source"
   (printf I; cat "$t.unit") | "$tools/lsp_parse" > "$t.tree" || fail parse "$t.tree"
@@ -28,7 +30,7 @@ unit() {
   cat "$t.marks" "$t.tree" | "$tools/next_coda" > "$t.cw" || fail next_coda "$t.cw"
   # link.mjs changes the text of the module.
   "$graph/coda_dis" < "$t.cw" > "$t.coda" || fail coda_dis "$t.coda"
-  node link.mjs "$t.coda" "$pages" "$window"
+  node tools/link.mjs "$t.coda" "$pages" "$window"
   "$graph/coda_asm" < "$t.coda" > "$t.linked" || fail coda_asm "$t.linked"
   # All passes, also those that compute loops in lanes. A large module needs more than one
   # request, and the answer to the others is the next request.
@@ -39,7 +41,7 @@ unit() {
   done
   "$graph/compile" < "$t.optimized" > "$t.wasm" || fail compile "$t.wasm"
   wasm-validate --enable-tail-call "$t.wasm"
-  cp "$t.wasm" "$name.wasm"
+  cp "$t.wasm" "wasm/$name.wasm"
 }
 
 digit() { unit digit 32 1 digit memory; }
@@ -55,4 +57,4 @@ voice() {
 
 (( $# )) || set -- digit reading voice
 for name in "$@"; do "$name"; done
-node sizes.mjs
+node tools/sizes.mjs

@@ -1,4 +1,5 @@
 // Hand each Wasm module its inputs and take the result. All computing is in src/.
+// load takes a path from the root of the repository.
 // The top pages of a memory are no part of the module's heap. build.sh keeps them free
 // for the arrays that cross, so nothing here may start below them.
 const PAGE = 65536;
@@ -48,7 +49,7 @@ const digests = {
 
 export async function speech(load) {
   const [reading, voice] = await Promise.all(
-    ['reading.wasm', 'voice.wasm'].map(
+    ['wasm/reading.wasm', 'wasm/voice.wasm'].map(
       async (name) => (await WebAssembly.instantiate(await load(name))).instance.exports,
     ),
   );

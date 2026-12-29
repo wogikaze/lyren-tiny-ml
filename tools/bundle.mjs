@@ -1,7 +1,7 @@
 // Join the modules of a library into the one unit that next_coda reads. A unit has at
 // most 131,071 bytes, so comments and declarations that nothing names are left
 // out. A local with the name of a declaration keeps it, which can only keep too much.
-//   node bundle.mjs root.lyr module.lyr... > unit
+//   node tools/bundle.mjs root.lyr module.lyr... > unit
 import { readFileSync } from 'node:fs';
 import { pathToFileURL } from 'node:url';
 
