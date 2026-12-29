@@ -74,4 +74,25 @@ const bad = await speech((path) =>
 );
 await assert.rejects(bad('テスト', files[2], ''), /モデル/);
 await assert.rejects(bad('日本', files[3], files[0]), /モデル/);
+// The worker of the page, with the files of this directory for what it fetches.
+const answers = [];
+Object.assign(globalThis, {
+  onmessage: null,
+  fetch: async (name) => new Response(read(name)),
+  postMessage: (message) => answers.push(message),
+});
+await import('./worker.mjs');
+const ask = (data) => globalThis.onmessage({ data });
+const phrase = { voice: files[3], reading: files[0] };
+await ask({ warm: true });
+await ask({ id: 7, pixels: image });
+await ask({ key: 'a', text: '今日はいい天気ですね。', ...phrase });
+await ask({ key: 'b', text: '  ', ...phrase });
+assert.equal(answers.length, 3);
+assert.deepEqual([answers[0].id, answers[0].answer], [7, 1]);
+assert.deepEqual([answers[1].key, answers[1].kana], ['a', 'キョーワイイテンキデスネ']);
+assert.equal(answers[1].pcm.length, 41472);
+assert.ok(answers[0].ms >= 0 && answers[1].ms >= 0);
+assert.deepEqual(Object.keys(answers[2]).sort(), ['error', 'id', 'key']);
+assert.equal(answers[2].key, 'b');
 console.log('Passed');

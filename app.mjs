@@ -45,7 +45,10 @@ function update() {
     ['Wasm ＋ 配信モデル', lyr + model],
   ]);
 }
-$('voice').onchange = $('reading').onchange = update;
+$('voice').onchange = $('reading').onchange = () => {
+  update();
+  prepare();
+};
 update();
 const pad = $('pad'),
   ctx = pad.getContext('2d', { willReadFrequently: true });
@@ -53,8 +56,9 @@ const worker = () => new Worker('./worker.mjs', { type: 'module' });
 const digit = worker(),
   tts = worker();
 let rev = 0,
-  timer,
-  pen;
+  pen,
+  busy = false,
+  again = false;
 function point(e) {
   const r = pad.getBoundingClientRect();
   return [
@@ -62,8 +66,60 @@ function point(e) {
     ((e.clientY - r.top) * 280) / r.height,
   ];
 }
+// The drawing as 28 × 28 pixels, 20 of them for its longer side and its weight in the
+// middle. Nothing if the pad is empty.
+function shrunk() {
+  const data = ctx.getImageData(0, 0, 280, 280).data;
+  let l = 280,
+    t = 280,
+    r = 0,
+    b = 0,
+    xm = 0,
+    ym = 0,
+    sum = 0;
+  for (let y = 0; y < 280; y++)
+    for (let x = 0; x < 280; x++) {
+      const a = data[4 * (y * 280 + x) + 3];
+      if (!a) continue;
+      l = Math.min(x, l);
+      r = Math.max(x, r);
+      t = Math.min(t, y);
+      b = Math.max(b, y);
+      xm += x * a;
+      ym += y * a;
+      sum += a;
+    }
+  if (!sum) return;
+  const scale = 20 / Math.max(r - l + 1, b - t + 1);
+  const c = document.createElement('canvas');
+  c.width = c.height = 28;
+  const g = c.getContext('2d');
+  g.imageSmoothingQuality = 'high';
+  g.drawImage(
+    pad,
+    14 - (xm / sum) * scale,
+    14 - (ym / sum) * scale,
+    280 * scale,
+    280 * scale,
+  );
+  return g.getImageData(0, 0, 28, 28).data.filter((_, i) => i % 4 === 3);
+}
+// Judge what is drawn so far, once a frame at most and one request at a time. A stroke
+// that comes while the worker is at it asks again when the answer is here.
+function judge() {
+  if (busy) {
+    again = true;
+    return;
+  }
+  busy = true;
+  requestAnimationFrame(() => {
+    again = false;
+    const pixels = shrunk();
+    if (pixels) digit.postMessage({ id: rev, pixels });
+    else busy = false;
+  });
+}
 pad.onpointerdown = (e) => {
-  clearTimeout(timer);
   rev++;
   pen = e.pointerId;
   pad.setPointerCapture(pen);
@@ -78,87 +134,82 @@ pad.onpointermove = (e) => {
   if (e.pointerId !== pen) return;
   ctx.lineTo(...point(e));
   ctx.stroke();
+  judge();
 };
 pad.onpointerup = pad.onpointercancel = () => {
   pen = null;
-  timer = setTimeout(() => {
-    const data = ctx.getImageData(0, 0, 280, 280).data;
-    let l = 280,
-      t = 280,
-      r = 0,
-      b = 0,
-      xm = 0,
-      ym = 0,
-      sum = 0;
-    for (let y = 0; y < 280; y++)
-      for (let x = 0; x < 280; x++) {
-        const a = data[4 * (y * 280 + x) + 3];
-        if (!a) continue;
-        l = Math.min(x, l);
-        r = Math.max(x, r);
-        t = Math.min(t, y);
-        b = Math.max(b, y);
-        xm += x * a;
-        ym += y * a;
-        sum += a;
-      }
-    if (!sum) return;
-    const scale = 20 / Math.max(r - l + 1, b - t + 1);
-    const c = document.createElement('canvas');
-    c.width = c.height = 28;
-    const g = c.getContext('2d');
-    g.imageSmoothingQuality = 'high';
-    g.drawImage(
-      pad,
-      14 - (xm / sum) * scale,
-      14 - (ym / sum) * scale,
-      280 * scale,
-      280 * scale,
-    );
-    $('status').textContent = '判定中…';
-    digit.postMessage({
-      id: rev,
-      pixels: g.getImageData(0, 0, 28, 28).data.filter((_, i) => i % 4 === 3),
-    });
-  }, 300);
+  judge();
 };
 $('clear').onclick = () => {
-  clearTimeout(timer);
   rev++;
+  again = false;
   ctx.clearRect(0, 0, 280, 280);
   $('answer').textContent = '–';
   $('status').textContent = '0 〜 9 の数字に対応';
 };
 digit.onmessage = ({ data: d }) => {
+  busy = false;
+  if (again) judge();
   if (d.id !== rev) return;
   $('answer').textContent = d.answer ?? '–';
   $('status').textContent =
-    d.error || '25 通りの位置で判定 · ' + Math.round(d.ms) + ' ms';
+    d.error || '25 通りの位置で判定 · ' + d.ms.toFixed(1) + ' ms';
 };
-let audio, source;
-$('say').onclick = async () => {
+digit.postMessage({ warm: true });
+// The worker makes the sound of what the page shows before anyone asks for it, so a
+// click only has to play it. made is the last answer and asked what the worker is at.
+let audio, source, made, asked, timer;
+let playing = false;
+const wanted = () =>
+  JSON.stringify([$('phrase').value, $('voice').value, $('reading').value]);
+function prepare() {
+  const key = wanted();
+  if (asked || (made?.key === key && !made.error)) return;
+  asked = key;
+  const [text, voice, reading] = JSON.parse(key);
+  tts.postMessage({ key, text, voice, reading });
+}
+function wake() {
   audio ??= new AudioContext();
-  await audio.resume();
-  source?.stop();
-  $('say').disabled = true;
-  $('kana').textContent = '合成中…';
-  tts.postMessage({
-    text: $('phrase').value,
-    voice: $('voice').value,
-    reading: $('reading').value,
-  });
-};
-tts.onmessage = ({ data: d }) => {
-  $('say').disabled = false;
-  if (d.error) {
-    $('kana').textContent = d.error;
+  audio.resume();
+}
+function play() {
+  playing = false;
+  if (made.error) {
+    $('kana').textContent = made.error;
     return;
   }
-  const buffer = audio.createBuffer(1, d.pcm.length, 24000);
-  buffer.copyToChannel(d.pcm, 0);
+  const buffer = audio.createBuffer(1, made.pcm.length, 24000);
+  buffer.copyToChannel(made.pcm, 0);
   source = audio.createBufferSource();
   source.buffer = buffer;
   source.connect(audio.destination);
   source.start();
-  $('kana').textContent = d.kana + ' · ' + buffer.duration.toFixed(2) + ' 秒';
+  $('kana').textContent =
+    made.kana +
+    ' · ' +
+    buffer.duration.toFixed(2) +
+    ' 秒 · 合成 ' +
+    Math.round(made.ms) +
+    ' ms';
+}
+tts.onmessage = ({ data: d }) => {
+  asked = null;
+  made = d;
+  if (d.key !== wanted()) prepare();
+  else if (playing) play();
 };
+$('say').onpointerdown = wake;
+$('say').onclick = () => {
+  wake();
+  source?.stop();
+  if (made?.key === wanted() && !made.error) return play();
+  playing = true;
+  $('kana').textContent = '合成中…';
+  prepare();
+};
+$('phrase').oninput = () => {
+  clearTimeout(timer);
+  timer = setTimeout(prepare, 120);
+};
+prepare();

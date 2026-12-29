@@ -69,7 +69,10 @@ export async function speech(load) {
   return async (text, name, dictionary) => {
     if (!text.trim() || [...text].length > 80 || text.includes('\0'))
       throw Error('1〜80文字で入力してください');
+    // Both files first, so nothing waits between the two calls, and ms is their time.
     const words = dictionary ? await model(dictionary) : new Uint8Array();
+    const raw = await model(name);
+    const start = performance.now();
     front.empty();
     const kana = front.room(Uint16Array, 8192),
       ids = front.room(Uint32Array, 8192),
@@ -78,7 +81,6 @@ export async function speech(load) {
     const [unread, length, count] = reading.read(...pass(...inputs, kana, ids, tones));
     check(unread || !count, '読み上げられる文字を入力してください');
 
-    const raw = await model(name);
     back.empty();
     const phones = [ids, tones].map((x) => back.put(x.slice(0, count)));
     const pcm = back.room(Float32Array, 5000 * 256);
@@ -87,6 +89,7 @@ export async function speech(load) {
     return {
       kana: String.fromCharCode(...kana.subarray(0, length)),
       pcm: pcm.slice(0, samples),
+      ms: performance.now() - start,
     };
   };
 }

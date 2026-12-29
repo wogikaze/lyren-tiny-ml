@@ -19,7 +19,7 @@
   "src/speak.lyr": 1029,
   "src/spelling.lyr": 13429,
   "src/vocoder.lyr": 18050,
-  "engines.mjs": 3768,
+  "engines.mjs": 3929,
   "models/awa-g2p-5kb.ag2u": 5619,
   "models/awa-g2p.ag2u": 6377,
   "models/awa-voice-2kb.k2fn": 2016,
