@@ -65,9 +65,44 @@ let butterflies :
       )
   | _ _ _ _ _ _ _ _ _ -> ()
 
+// The butterflies of one twiddle, one in each block of a stage.
+let across :
+  mut (slice f64) -> mut (slice f64) -> f64 -> f64 -> u32 -> u32 -> u32 ->
+    () / fail bounds, state, diverge :=
+  | r m c s u v step
+    when u < slice.len r ∧ v < slice.len r ∧ u < slice.len m ∧ v < slice.len m -> (
+      let tr := r[v] * c - m[v] * s;
+      let ti := r[v] * s + m[v] * c;
+      let x  := r[u];
+      let y  := m[u];
+      r[v] := x - tr;
+      m[v] := y - ti;
+      r[u] := x + tr;
+      m[u] := y + ti;
+      across r m c s (u + step) (v + step) step
+    )
+  | _ _ _ _ _ _ _ -> ()
+
+// A stage twiddle after twiddle. It has the butterflies of its blocks in another
+// order.
+let spread :
+  mut (slice f64) -> mut (slice f64) -> slice f64 -> slice f64 -> f64 -> u32 -> u32 ->
+    u32 -> () / fail bounds, state, diverge :=
+  | r m wr wi sign half j k when j < half ∧ k < slice.len wr ∧ k < slice.len wi -> (
+    across r m wr[k] (sign * wi[k]) j (j + half) (half * 2);
+    spread r m wr wi sign half (j + 1) (k + 1)
+  )
+  | _ _ _ _ _ _ _ _ -> ()
+
+// Blocks of fewer than 16 butterflies are too short for lanes, and each costs its
+// checks.
 let stages :
   mut (slice f64) -> mut (slice f64) -> slice f64 -> slice f64 -> f64 -> u32 -> u32 ->
     () / fail bounds, state, diverge :=
+  | r m wr wi sign half 0 when half < 16 ∧ 0 < slice.len r -> (
+    spread r m wr wi sign half 0 (half - 1);
+    stages r m wr wi sign half (slice.len r)
+  )
   | r m wr wi sign half i when i < slice.len r -> (
     let mid := i + half;
     butterflies r m wr wi sign i mid (half - 1) mid;
@@ -105,6 +140,15 @@ let fft :
   | r m wr wi sign -> (
     permute r 1 0;
     permute m 1 0;
+    stages r m wr wi sign 1 0
+  )
+
+// The same for an m of zeros, which has nothing to permute.
+let fft_real :
+  mut (slice f64) -> mut (slice f64) -> slice f64 -> slice f64 -> f64 ->
+    () / fail bounds, state, diverge :=
+  | r m wr wi sign -> (
+    permute r 1 0;
     stages r m wr wi sign 1 0
   )
 
@@ -157,16 +201,14 @@ let clear : mut (slice f64) -> u32 -> () / fail bounds, state, diverge :=
   )
   | _ _ -> ()
 
-// Multiply the windowed spectrum by the exponential of a complex response.
+// Multiply the windowed spectrum by the factors that polar left for its bins.
 let filter :
   mut (slice f64) -> mut (slice f64) -> slice f64 -> slice f64 -> u32 ->
     () / fail bounds, state, diverge :=
   | r m a b k
     when k < slice.len r ∧ k < slice.len m ∧ k < slice.len a ∧ k < slice.len b -> (
-      let g := exp (limit (-14.0) 6.0 a[k]);
-      let (s, c) := turn b[k];
-      let re := g * c;
-      let im := g * s;
+      let re := a[k];
+      let im := b[k];
       let x  := r[k];
       let y  := m[k];
       r[k] := x * re - y * im;
@@ -174,6 +216,20 @@ let filter :
       filter r m a b (k + 1)
     )
   | _ _ _ _ _ -> ()
+
+// The exponential of a complex response, a size and an angle for each bin, as its real
+// and its imaginary part.
+let polar :
+  mut (slice f64) -> mut (slice f64) -> u32 -> u32 ->
+    () / fail bounds, state, diverge :=
+  | a b bins k when k < bins ∧ k < slice.len a ∧ k < slice.len b -> (
+    let g := exp (limit (-14.0) 6.0 a[k]);
+    let (s, c) := turn b[k];
+    a[k] := g * c;
+    b[k] := g * s;
+    polar a b bins (k + 1)
+  )
+  | _ _ _ _ -> ()
 
 let overlap :
   mut (slice f64) -> mut (slice f64) -> slice f64 -> slice f64 -> f64 -> u32 ->
@@ -310,31 +366,52 @@ let shape :
       | false -> hiss src[h..h + count] 0;
     windows voiced spec phase (vec.view wr) (vec.view wi) (vec.view w) n (
       slice.len f0 - 1
-    ) 0 (count + 3 * div n 4) src acc gain r m a b;
+    ) 4294967295 0 (count + 3 * div n 4) src acc gain r m a b;
     mixed (vec.view acc) (vec.view gain) h 0 out
   )
 
+// The minimum phase filter of the frames left and right in a and b, one factor for each
+// bin. key names the two frames and was those whose filter a and b hold.
+let spectrum :
+  u32 -> u32 -> bool -> slice f64 -> slice f32 -> slice f64 -> slice f64 -> u32 ->
+    u32 -> u32 -> mut (slice f64) -> mut (slice f64) ->
+    () / fail bounds, state, diverge :=
+  | key was _ _ _ _ _ _ _ _ _ _ when key = was -> ()
+  | _ _ voiced spec phase wr wi n left right a b -> (
+    let h    := div n 2;
+    let bins := h + 1;
+    let from := left * bins;
+    let next := right * bins;
+    response spec[from..from + bins] spec[next..next + bins] voiced h 0 a;
+    clear b 0;
+    fft_real a b wr wi 1.0;
+    causal a h (real n) 0;
+    disperse a phase 0;
+    clear b 0;
+    fft_real a b wr wi (-1.0);
+    polar a b bins 0
+  )
+
+// Without a voice a window has the filter of its left frame alone, so four windows
+// after one another share it.
 let windows :
   bool -> slice f64 -> slice f32 -> slice f64 -> slice f64 -> slice f64 -> u32 -> u32 ->
-    u32 -> u32 -> mut (vec f64) -> mut (vec f64) -> mut (vec f64) -> mut (vec f64) ->
-    mut (vec f64) -> mut (vec f64) -> mut (vec f64) ->
+    u32 -> u32 -> u32 -> mut (vec f64) -> mut (vec f64) -> mut (vec f64) ->
+    mut (vec f64) -> mut (vec f64) -> mut (vec f64) -> mut (vec f64) ->
     () / fail bounds, state, diverge :=
-  | voiced spec phase wr wi w n last at end src acc gain r m a b when at < end -> (
+  | voiced spec phase wr wi w n last was at end src acc gain r m a b when at < end -> (
     let h     := div n 2;
     let bins  := h + 1;
-    let left  := least last (div at 256) * bins;
-    let right := least last (div (at + 255) 256) * bins;
-    response spec[left..left + bins] spec[right..right + bins] voiced h 0 a[0..n];
-    clear b[0..n] 0;
-    fft a[0..n] b[0..n] wr wi 1.0;
-    causal a[0..n] h (real n) 0;
-    disperse a[0..n] phase 0;
+    let left  := least last (div at 256);
+    let right := match voiced with
+      | true  -> least last (div (at + 255) 256)
+      | false -> left;
+    let key   := left * 65536 + right;
+    spectrum key was voiced spec phase wr wi n left right a[0..n] b[0..n];
     let heard := vec.view src;
     window heard[at..at + n] w r[0..n] 0;
     clear m[0..n] 0;
-    fft r[0..n] m[0..n] wr wi (-1.0);
-    clear b[0..n] 0;
-    fft a[0..n] b[0..n] wr wi (-1.0);
+    fft_real r[0..n] m[0..n] wr wi (-1.0);
     let size  := vec.view a;
     let angle := vec.view b;
     filter r[0..bins] m[0..bins] size[0..bins] angle[0..bins] 0;
@@ -344,9 +421,9 @@ let windows :
     mirror m[0..n] (-1.0) n 1;
     fft r[0..n] m[0..n] wr wi 1.0;
     overlap acc[at..at + n] gain[at..at + n] (vec.view r) w (1.0 / real n) 0;
-    windows voiced spec phase wr wi w n last (at + div n 4) end src acc gain r m a b
+    windows voiced spec phase wr wi w n last key (at + div n 4) end src acc gain r m a b
   )
-  | _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ -> ()
+  | _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ -> ()
 
 let mixed :
   slice f64 -> slice f64 -> u32 -> u32 -> mut (slice f64) ->
